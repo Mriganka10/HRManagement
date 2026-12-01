@@ -59,6 +59,29 @@ The first run takes about 15 minutes, most of it for RDS. Later runs only roll o
 
 When it finishes, point DNS at the `LoadBalancerDnsName` output. In Route 53, use an alias A record.
 
+## Check-in by face and fingerprint
+
+* The Docker image downloads the face models at build time (`/opt/hrm/models`), so the build machine needs internet access to `media.githubusercontent.com`.
+* Camera, location and fingerprint need HTTPS; the stack's load balancer already serves `PublicBaseUrl` over HTTPS. Fingerprint devices are tied to that domain (`HRM_WEBAUTHN_RP_ID` defaults to it).
+* Resumes uploaded to a portal resume folder are stored in the stack's private S3 bucket under `hrm/resume-folders/<opening key>/`.
+
+## Optional: resume drive on the company SharePoint
+
+Off by default; HR can always upload resumes in the portal. To connect the company SharePoint folder:
+
+1. In Microsoft Entra ID, register an app (e.g. "Kairoz HR Portal"), add the Microsoft Graph **application** permission `Files.ReadWrite.All`, and have an admin **grant admin consent**. Create a client secret and note its expiry date.
+2. Store the client secret in Secrets Manager as a plain string:
+   `aws secretsmanager create-secret --name kairoz-hrm/ms-client-secret --secret-string '<secret value>' --region ap-south-1`
+3. Find the drive ID of the document library (Graph Explorer, signed in as an admin):
+   `GET https://graph.microsoft.com/v1.0/sites/<company>.sharepoint.com:/sites/<SiteName>` → copy `id`, then
+   `GET https://graph.microsoft.com/v1.0/sites/<site-id>/drives` → copy the `id` of the library (usually "Documents").
+4. In `deploy/aws/params.env` set `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET_ARN` (the ARN from step 2), `MS_DRIVE_ID` and optionally `MS_RESUME_FOLDER`, then run `deploy/aws/deploy.sh` again.
+5. The app tasks reach `login.microsoftonline.com` and `graph.microsoft.com` over the same NAT gateway they use for SES and S3.
+
+When the secret expires, put the new value in the same Secrets Manager secret and force a new ECS deployment.
+
+Also optional in `params.env`: `UNPLANNED_LEAVE_FROM` (YYYY-MM-DD; missed days count as Unplanned Leave / LWP only from this date) and `CANDIDATE_LINK_DAYS` (default 14).
+
 ## Create the first HR administrator
 
 In production no password is ever invented and logged, so create the admin with ECS Exec:

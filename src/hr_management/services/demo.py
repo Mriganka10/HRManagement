@@ -114,7 +114,8 @@ def _demo_activity(ids: list[int], rng: random.Random) -> None:
     from . import service_desk
 
     service_desk.create(db.fetch_one("SELECT * FROM employees WHERE id = ?", (ids[2],)), kind="reimbursement", subject="",
-                        category="Internet & phone", amount=999, description="October broadband bill")
+                        category="Internet & phone", amount=999, description="October broadband bill",
+                        attachment=("broadband-bill-october.pdf", simple_pdf(["Broadband bill - October", "Amount: Rs 999.00", "Paid"])))
     service_desk.create(db.fetch_one("SELECT * FROM employees WHERE id = ?", (ids[4],)), kind="ticket", category="IT & access",
                         subject="VPN access for analytics warehouse", description="I need VPN access to query the warehouse from home.")
     for employee_id, period, rating in ((ids[1], "12m", 4.5), (ids[2], "12m", 3.5), (ids[3], "12m", 4.0), (ids[4], "6m", 3.8)):
@@ -123,3 +124,25 @@ def _demo_activity(ids: list[int], rng: random.Random) -> None:
                                           "notes": "Demo review.", "reviewer": "demo", "created_at": db.now_iso()})
     last_month = today.replace(day=1) - timedelta(days=1)
     payroll.run_payroll(f"{last_month.year}-{last_month.month:02d}", actor="demo")
+
+
+def simple_pdf(lines: list[str]) -> bytes:
+    """A small valid one-page PDF with a few lines of text (demo bills, test files)."""
+    text = "BT /F1 14 Tf 60 760 Td 18 TL " + " ".join(f"({line.replace('(', '[').replace(')', ']')}) '" for line in lines) + " ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(text)).encode() + b" >>\nstream\n" + text.encode("latin-1", "replace") + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)

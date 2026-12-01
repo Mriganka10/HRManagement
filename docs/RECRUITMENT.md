@@ -102,6 +102,24 @@ These are flags for human review and never automatic rejections:
 
 `services/performance.py`. After people join, managers and HR record check-ins at 3, 6 and 12 months. **HR → Performance** correlates each recruitment signal (ATS, test, interview, each competency) with the average on-the-job rating for hires made through the portal. Over time this shows which assessment parameters actually predict success **at Kairoz**, so pass marks and question mixes can be tuned. At least 3 reviewed hires are needed per signal, and results become meaningful from about 20.
 
+## 8. Resume drive and bulk screening (HR-uploaded resumes)
+
+`services/bulk_screening.py`, `services/sharepoint.py`. **HR → Hiring pipeline → Resume drive & screening**.
+
+1. **Collect resumes per opening**, in either of two places:
+   * the opening's **portal resume folder** – always available. Choose files, choose a whole folder, or drag and drop. Files are kept in the portal's own storage under `resume-folders/<opening key>/` – a private, encrypted **S3** prefix on AWS (`data/files` locally). The same file is never added twice. Large folders are uploaded in batches automatically;
+   * the opening's **SharePoint folder** `HR Resumes/<Opening title> (<key>)/` – optional, when SharePoint is connected; click **Sync from SharePoint**. Resumes uploaded to the portal folder are copied there too (if that copy fails, the portal copy is still screened).
+   Each file is screened once.
+2. **Initiate screening.** Every new resume is read; the candidate's name, email and phone are taken from it. A resume with no email is held as **Email missing** until HR adds one. A resume for someone who already applied to the same opening is marked **Already applied**.
+3. **The rounds run on their own**, exactly like the careers portal:
+   * resume score ≥ `HRM_ATS_PASS_SCORE` → the mock test link is emailed;
+   * test ≥ `HRM_TEST_PASS_PERCENT` → the interview link is emailed;
+   * interview ≥ `HRM_INTERVIEW_PASS_SCORE` → **Selected**, and a congratulations email goes out.
+   The links in these emails sign the candidate straight in (they never created an account), valid for `HRM_CANDIDATE_LINK_DAYS`.
+4. **Decision boxes.** **In progress**, **Selected** and **Rejected**, with counts. Each card shows the score of every phase (Resume, Mock test %, Interview). Rejected cards show the phase they stopped at and the main reason (missing skills, weak test topics or interview areas). The rejection email contains the same reason.
+5. **Send to Operation Heads.** Tick candidates in the Selected box, enter the Operation Heads' emails (remembered per opening) and an optional note. They receive one email with a score table and every resume attached; the cards show when and to whom they were sent.
+6. **Onboarding** then continues from the onboarding list (see `ONBOARDING.md`).
+
 ## Emails sent by the agent
 
 | Outcome | Email kind |
@@ -111,5 +129,10 @@ These are flags for human review and never automatic rejections:
 | Interview pass (auto) / pass (manual) / fail | `selected` / `interview_thanks` / `interview_rejection` |
 | HR decision | `selected` / `not_selected` |
 | Onboarding submitted | `welcome_credentials` |
+| Resume drive: cleared every round | `drive_selected` |
+| Resume drive: handed to Operation Heads | `ops_handover` (resumes attached) |
+| Onboarding list: started / document to upload again / forms complete | `onboarding_invite` / `onboarding_reupload` / `onboarding_received` |
+| Background verification request to an agency | `bgv_request` (documents attached) |
+| Employee created from the onboarding list | `welcome_credentials` |
 
 Every email is logged in **HR → Email log** and on the candidate's timeline.

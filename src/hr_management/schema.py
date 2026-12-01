@@ -170,6 +170,58 @@ def statements(postgres: bool) -> list[str]:
             source TEXT NOT NULL DEFAULT 'web', note TEXT NOT NULL DEFAULT '',
             UNIQUE (employee_id, work_date)
         )""",
+        # Face check-in: an employee's enrolled face (numeric templates + the enrolment photos).
+        f"""CREATE TABLE IF NOT EXISTS face_profiles (
+            id {pk}, employee_id {big} NOT NULL UNIQUE, embeddings TEXT NOT NULL DEFAULT '[]', photo_keys TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '', reviewed_by TEXT NOT NULL DEFAULT '',
+            reviewed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
+        # Fingerprint check-in: device credentials (WebAuthn / passkeys bound to the device's fingerprint sensor).
+        f"""CREATE TABLE IF NOT EXISTS webauthn_credentials (
+            id {pk}, account_id {big} NOT NULL, employee_id {big}, credential_id TEXT NOT NULL UNIQUE, public_key TEXT NOT NULL,
+            sign_count INTEGER NOT NULL DEFAULT 0, transports TEXT NOT NULL DEFAULT '[]', label TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, last_used_at TEXT
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS webauthn_challenges (
+            id {pk}, account_id {big} NOT NULL, purpose TEXT NOT NULL, challenge TEXT NOT NULL, created_at TEXT NOT NULL
+        )""",
+        # One row per missed working day (no check-in, no approved leave). leave_type_id is the
+        # balance it was taken from (Casual, then Earned); NULL means leave without pay (LWP).
+        f"""CREATE TABLE IF NOT EXISTS unplanned_leave (
+            id {pk}, employee_id {big} NOT NULL, work_date TEXT NOT NULL, leave_type_id {big},
+            days {real} NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            UNIQUE (employee_id, work_date)
+        )""",
+        # ------------------------------------------------------------------ resume drive
+        # Resumes HR collects for one opening (uploaded in the portal or synced from the
+        # company SharePoint folder) before "Initiate screening" turns them into applications.
+        f"""CREATE TABLE IF NOT EXISTS drive_resumes (
+            id {pk}, role_key TEXT NOT NULL, file_name TEXT NOT NULL, storage_key TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'upload', external_id TEXT,
+            status TEXT NOT NULL DEFAULT 'new', application_id {big}, email TEXT NOT NULL DEFAULT '',
+            full_name TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (role_key, external_id)
+        )""",
+        # Onboarding list (HR) → onboarding portal (candidate) → BGV → employee.
+        f"""CREATE TABLE IF NOT EXISTS onboarding_cases (
+            id {pk}, application_id {big}, role_key TEXT NOT NULL, role_title TEXT NOT NULL DEFAULT '',
+            email TEXT NOT NULL, full_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'listed',
+            resume_key TEXT NOT NULL DEFAULT '', resume_name TEXT NOT NULL DEFAULT '',
+            profile TEXT NOT NULL DEFAULT '{{}}', kyc TEXT NOT NULL DEFAULT '{{}}', offer TEXT NOT NULL DEFAULT '{{}}',
+            login_id TEXT UNIQUE, password_hash TEXT NOT NULL DEFAULT '', session_version INTEGER NOT NULL DEFAULT 1,
+            failed_logins INTEGER NOT NULL DEFAULT 0, locked_until TEXT, last_login_at TEXT, invited_at TEXT,
+            profile_confirmed_at TEXT, documents_submitted_at TEXT, kyc_submitted_at TEXT, completed_at TEXT,
+            bgv_sent_at TEXT, bgv_sent_to TEXT NOT NULL DEFAULT '', bgv_note TEXT NOT NULL DEFAULT '', bgv_decided_at TEXT,
+            employee_id {big}, employee_code TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS onboarding_documents (
+            id {pk}, case_id {big} NOT NULL REFERENCES onboarding_cases(id) ON DELETE CASCADE, doc_key TEXT NOT NULL,
+            file_name TEXT NOT NULL, original_name TEXT NOT NULL DEFAULT '', storage_key TEXT NOT NULL,
+            content_type TEXT NOT NULL DEFAULT 'application/pdf', size_bytes INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'uploaded', note TEXT NOT NULL DEFAULT '', uploaded_at TEXT NOT NULL,
+            reviewed_by TEXT NOT NULL DEFAULT '', reviewed_at TEXT, UNIQUE (case_id, doc_key)
+        )""",
         # ------------------------------------------------------------------ payroll
         f"""CREATE TABLE IF NOT EXISTS salary_structures (
             id {pk}, employee_id {big} NOT NULL, annual_ctc {real} NOT NULL,
@@ -233,6 +285,10 @@ def statements(postgres: bool) -> list[str]:
         "CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests (status)",
         "CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_id, is_read)",
         "CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log (entity, entity_id)",
+        "CREATE INDEX IF NOT EXISTS idx_drive_role ON drive_resumes (role_key, status)",
+        "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_app ON onboarding_cases (application_id)",
+        "CREATE INDEX IF NOT EXISTS idx_webauthn_account ON webauthn_credentials (account_id)",
+        "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_email ON onboarding_cases (email)",
     ]
 
 
@@ -240,4 +296,20 @@ def statements(postgres: bool) -> list[str]:
 ADDITIVE_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "lang", "TEXT"),      # candidate's interface/email language (en, ar)
     ("accounts", "lang", "TEXT"),   # employee/HR interface/email language (en, ar)
+    # Resume drive / bulk screening
+    ("applications", "source", "TEXT NOT NULL DEFAULT 'portal'"),   # portal (candidate applied) | drive (HR uploaded)
+    ("applications", "ops_sent_at", "TEXT"),
+    ("applications", "ops_sent_to", "TEXT NOT NULL DEFAULT ''"),
+    ("job_openings", "ops_head_emails", "TEXT NOT NULL DEFAULT ''"),
+    ("drive_resumes", "content_hash", "TEXT NOT NULL DEFAULT ''"),   # sha256: the same file is not added twice
+    # How and where an employee checked in (location only at that moment; no tracking)
+    ("attendance", "check_in_method", "TEXT NOT NULL DEFAULT ''"),     # face | biometric | web | correction
+    ("attendance", "check_in_lat", "DOUBLE PRECISION"),
+    ("attendance", "check_in_lon", "DOUBLE PRECISION"),
+    ("attendance", "check_in_accuracy", "DOUBLE PRECISION"),          # metres, as reported by the device
+    ("attendance", "check_in_place", "TEXT NOT NULL DEFAULT ''"),      # typed location when GPS is not available
+    ("attendance", "check_in_photo_key", "TEXT NOT NULL DEFAULT ''"),  # face check-in selfie
+    ("attendance", "check_in_score", "DOUBLE PRECISION"),             # face match score (0–1)
+    ("attendance", "check_in_device", "TEXT NOT NULL DEFAULT ''"),     # fingerprint device label
+    ("attendance", "check_in_ip", "TEXT NOT NULL DEFAULT ''"),
 ]

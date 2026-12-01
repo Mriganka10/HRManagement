@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -26,7 +27,11 @@ def load_dotenv(path: Path | None = None) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        key, value = key.strip(), value.strip().strip('"').strip("'")
+        key, value = key.strip(), value.strip()
+        if value[:1] in ('"', "'") and value[0] in value[1:]:
+            value = value[1:value.index(value[0], 1)]  # quoted: keep everything inside the quotes
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()  # drop an inline "  # comment"
         if key and key not in os.environ:
             os.environ[key] = value
 
@@ -96,12 +101,31 @@ class Settings:
     work_week_days: int = 5               # 5 = Mon-Fri, 6 = Mon-Sat
     office_start_time: str = "09:30"      # check-ins after this (+ grace) are marked late
     late_grace_minutes: int = 15
+    # Missed working days count as Unplanned Leave from this date (and never before the
+    # employee's portal account existed). Empty = from account creation.
+    unplanned_leave_from: str = ""
+    # Check-in: how employees check in (face, biometric; "button" adds the old one-click check-in).
+    checkin_methods: tuple = ("face", "biometric")
+    checkin_require_location: bool = True   # GPS at the moment of check-in, or a typed location if GPS is unavailable
+    face_model_dir: Path = PROJECT_ROOT / "data" / "models"
+    face_match_threshold: float = 0.40      # cosine similarity (SFace); 0.363 is the model's published threshold
+    face_liveness: bool = True              # ask for a small head turn so a still photo is not enough
+    face_enroll_approval: bool = True       # HR approves a new face before it can be used
+    face_auto_download: bool = True         # fetch the face models on first use (off in production: baked into the image)
+    webauthn_rp_id: str = ""                # fingerprint check-in: the site's domain; empty = from HRM_PUBLIC_BASE_URL
 
     # --- storage: "local" (data/files) or "s3"
     storage_backend: str = "local"
     s3_bucket: str = ""
     s3_prefix: str = "hrm"
     aws_region: str = "ap-south-1"
+    # Microsoft SharePoint / OneDrive resume drive (Microsoft Graph, app-only). All four set = on.
+    ms_tenant_id: str = ""
+    ms_client_id: str = ""
+    ms_client_secret: str = ""
+    ms_drive_id: str = ""
+    ms_resume_folder: str = "HR Resumes"
+    candidate_link_days: int = 14         # validity of the sign-in links in invite emails
 
     # --- email: "console" | "smtp" | "ses"
     email_backend: str = "console"
@@ -182,10 +206,26 @@ def load_settings() -> Settings:
         work_week_days=6 if _int("HRM_WORK_WEEK_DAYS", 5) == 6 else 5,
         office_start_time=_str("HRM_OFFICE_START_TIME", "09:30"),
         late_grace_minutes=_int("HRM_LATE_GRACE_MINUTES", 15),
+        unplanned_leave_from=_str("HRM_UNPLANNED_LEAVE_FROM", ""),
+        checkin_methods=tuple(m for m in (x.strip().lower() for x in _str("HRM_CHECKIN_METHODS", "face,biometric").split(","))
+                              if m in {"face", "biometric", "button"}) or ("face", "biometric"),
+        checkin_require_location=_bool("HRM_CHECKIN_REQUIRE_LOCATION", True),
+        face_model_dir=Path(_str("HRM_FACE_MODEL_DIR") or data_dir / "models"),
+        face_match_threshold=_float("HRM_FACE_MATCH_THRESHOLD", 0.40),
+        face_liveness=_bool("HRM_FACE_LIVENESS", True),
+        face_enroll_approval=_bool("HRM_FACE_ENROLL_APPROVAL", True),
+        face_auto_download=_bool("HRM_FACE_AUTO_DOWNLOAD", not production),
+        webauthn_rp_id=_str("HRM_WEBAUTHN_RP_ID", "").lower(),
         storage_backend=_str("HRM_STORAGE_BACKEND", "local").lower(),
         s3_bucket=_str("HRM_S3_BUCKET"),
         s3_prefix=_str("HRM_S3_PREFIX", "hrm").strip("/"),
         aws_region=_str("HRM_AWS_REGION", _str("AWS_REGION", "ap-south-1")),
+        ms_tenant_id=_str("HRM_MS_TENANT_ID", ""),
+        ms_client_id=_str("HRM_MS_CLIENT_ID", ""),
+        ms_client_secret=_str("HRM_MS_CLIENT_SECRET", ""),
+        ms_drive_id=_str("HRM_MS_DRIVE_ID", ""),
+        ms_resume_folder=_str("HRM_MS_RESUME_FOLDER", "HR Resumes").strip("/") or "HR Resumes",
+        candidate_link_days=max(1, _int("HRM_CANDIDATE_LINK_DAYS", 14)),
         email_backend=_str("HRM_EMAIL_BACKEND", "smtp" if smtp_host else "console").lower(),
         email_from=_str("HRM_EMAIL_FROM", _str("HRM_SMTP_FROM")),
         smtp_host=smtp_host,

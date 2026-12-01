@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/static/css/app.css?v={{VERSION}}">
+  <title>Onboarding sign-in | {{COMPANY}}</title>
+</head>
+<body>
+<div class="auth">
+  <section class="auth-art" aria-label="How onboarding works">
+    <a class="brand" href="/"><img src="/static/img/kairoz-logo-white.png" alt="{{COMPANY}} Corporation" height="40"></a>
+    <div>
+      <h1>Welcome aboard. Three short steps.</h1>
+      <p class="lede">Sign in with the onboarding user ID and password from your email.</p>
+      <ol class="onb-art-steps">
+        <li><b>Check your profile</b><span>We prefilled it from your resume. Correct anything and press OK.</span></li>
+        <li><b>Upload your documents</b><span>Each one turns green when it is accepted.</span></li>
+        <li><b>Fill the KYC form</b><span>Personal and professional details. Then you are done.</span></li>
+      </ol>
+    </div>
+    <p class="faint" style="color:#7fa3a2;margin:0">Already an employee? <a href="/login" style="color:#9fe0df">Sign in to the employee portal</a></p>
+  </section>
+  <section class="auth-panel">
+    <div class="lang-corner">{{LANG_PICKER}}</div>
+    <div class="auth-card">
+      <h2>Onboarding sign-in</h2>
+      <p class="muted">These details only open onboarding. Your employee user ID comes after HR completes the checks.</p>
+      <form id="onb-login-form" novalidate>
+        <label class="field">Onboarding user ID
+          <input class="input" id="user_id" autocomplete="username" autocapitalize="characters" placeholder="KZO1001" required>
+        </label>
+        <label class="field">Password
+          <input class="input" id="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn" type="submit" id="login-btn">Sign in</button>
+      </form>
+      <p class="faint" style="margin-top:22px">Lost the email? Ask HR to resend your onboarding login.</p>
+    </div>
+  </section>
+</div>
+<script src="/static/js/common.js?v={{VERSION}}"></script>
+<script src="/static/js/onboarding.js?v={{VERSION}}"></script>
+</body>
+</html>

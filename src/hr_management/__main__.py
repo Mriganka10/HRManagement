@@ -4,6 +4,7 @@
     python -m hr_management create-hr --email hr@kairoz.com --name "HR Admin" [--role hr_admin|hr]
     python -m hr_management seed-demo          # demo employees, attendance, payslips (not in production)
     python -m hr_management init-db            # create/upgrade tables and reference data, then exit
+    python -m hr_management download-face-models   # face check-in models (~39 MB), once per server
 """
 from __future__ import annotations
 
@@ -26,8 +27,17 @@ def main() -> None:
     hr.add_argument("--role", choices=["hr_admin", "hr"], default="hr_admin")
     sub.add_parser("seed-demo", help="Load demo data for local trials.")
     sub.add_parser("init-db", help="Create/upgrade tables and reference data.")
+    sub.add_parser("download-face-models", help="Download the face check-in models (once per server).")
     args = parser.parse_args()
     logging.basicConfig(level=os.getenv("HRM_LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    if args.command == "download-face-models":
+        from .services.face import download_models
+
+        for name, path in download_models().items():
+            print(f"  {name:<10} {path}")
+        print("Face check-in models ready.")
+        return
 
     if args.command in {"create-hr", "seed-demo", "init-db"}:
         from . import db

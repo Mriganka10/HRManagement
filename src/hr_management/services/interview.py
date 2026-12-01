@@ -140,13 +140,13 @@ def complete(app: dict, answers: Any, integrity: Any) -> tuple[dict, Notice | No
     if not db.complete_interview(interview["id"], answers=merged, report=report, score=score, integrity=integrity_data):
         fresh = db.interview_for_application(app["id"]) or {}
         return fresh.get("report") or report, None
-    decision = pipeline.decide_interview(score)
+    decision = pipeline.decide_interview(score, app.get("source"))
     db.transition_stage(app["id"], (pipeline.INTERVIEW_IN_PROGRESS,), decision.next_stage, interview_score=decision.score)
     db.add_event(
         app["id"], "interview_scored", actor="system", from_stage=pipeline.INTERVIEW_IN_PROGRESS, to_stage=decision.next_stage,
         detail={"score": decision.score, "threshold": decision.threshold, "passed": decision.passed, **integrity_data},
     )
-    if decision.next_stage == pipeline.SELECTED:
+    if decision.next_stage == pipeline.SELECTED and app.get("source") != "drive":
         from .onboarding import open_onboarding  # selection opens the prefilled onboarding form
 
         open_onboarding(app["id"])

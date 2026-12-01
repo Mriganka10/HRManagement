@@ -17,6 +17,7 @@ import smtplib
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
+from typing import Any
 
 from . import db
 from .settings import get_settings
@@ -32,6 +33,8 @@ class Email:
     subject: str
     html: str
     text: str
+    # (file name, bytes, MIME type) — e.g. resumes sent to Operation Heads
+    attachments: tuple[tuple[str, bytes, str], ...] = ()
 
 
 # kind -> (subject, headline, paragraphs, button label, button path)
@@ -56,6 +59,7 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         "Update on your {role} application at {company}",
         "Thank you for applying, {name}.",
         ("We reviewed your resume for the <b>{role}</b> role. It scored <b>{score}</b>, below the qualifying score of {threshold}, so we will not be moving forward with your application at this time.",
+         "{reason}",
          "We encourage you to apply for future openings that match your experience."),
         "", "",
     ),
@@ -71,6 +75,7 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         "Update on your {role} application at {company}",
         "Thank you for taking the mock test, {name}.",
         ("You scored <b>{score}%</b> in the <b>{role}</b> mock test, below the qualifying score of {threshold}%. We will not be moving forward with your application at this time.",
+         "{reason}",
          "We appreciate the time you invested and encourage you to apply for future openings."),
         "", "",
     ),
@@ -85,6 +90,7 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         "Update on your {role} application at {company}",
         "Thank you for attending the interview, {name}.",
         ("Your interview for the <b>{role}</b> role scored <b>{score}</b>, below the qualifying score of {threshold}. We will not be moving forward with your application at this time.",
+         "{reason}",
          "Thank you for the effort you put into every round."),
         "", "",
     ),
@@ -147,6 +153,57 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         ("{resolution}",),
         "View the request", "/me#/requests",
     ),
+    # ---- resume drive (HR-uploaded candidates) ----
+    "drive_selected": (
+        "Congratulations! You cleared every round for {role} at {company}",
+        "Congratulations, {name}!",
+        ("You cleared the resume screen, the mock test and the interview for the <b>{role}</b> role.",
+         "Our HR team will contact you shortly with the next steps for onboarding."),
+        "", "",
+    ),
+    "ops_handover": (
+        "{count} selected candidate(s) for {role} – {company}",
+        "Selected candidates for {role}",
+        ("{sender} from {company} HR is sharing {count} candidate(s) who cleared the resume screen, the mock test and the interview. Their resumes are attached.",
+         "{table_html}",
+         "{note}"),
+        "", "",
+    ),
+    # ---- onboarding list → onboarding portal ----
+    "onboarding_invite": (
+        "Start your onboarding at {company} – {role}",
+        "Welcome aboard, {name}!",
+        ("Your onboarding for the <b>{role}</b> role has started. Sign in to the onboarding portal with these details:",
+         "<table style='border-collapse:collapse;margin:6px 0 14px'><tr><td style='padding:6px 14px 6px 0;color:#5b6b73'>Onboarding user ID</td><td style='font-weight:700;font-family:monospace;font-size:16px'>{login_id}</td></tr>"
+         "<tr><td style='padding:6px 14px 6px 0;color:#5b6b73'>Password</td><td style='font-weight:700;font-family:monospace;font-size:16px'>{password}</td></tr></table>",
+         "You will (1) check the profile we created from your resume, (2) upload your documents and (3) fill a short KYC form. "
+         "These details only open onboarding; your employee user ID is emailed after HR completes the checks."),
+        "Start onboarding", "/onboarding/login",
+    ),
+    "onboarding_reupload": (
+        "Please upload your {document} again",
+        "Hello {name}, one document needs your attention.",
+        ("HR checked your <b>{document}</b> and needs it uploaded again.",
+         "Reason: {reason}",
+         "Sign in to the onboarding portal with your onboarding user ID <b style='font-family:monospace'>{login_id}</b> and upload it again."),
+        "Open onboarding", "/onboarding/login",
+    ),
+    "onboarding_received": (
+        "We received your onboarding details – {company}",
+        "Thank you, {name}!",
+        ("Your onboarding forms and documents for the <b>{role}</b> role are complete.",
+         "HR will now verify your documents and run a background verification. Your employee user ID and password arrive by email once that is done."),
+        "", "",
+    ),
+    "bgv_request": (
+        "Background verification request: {candidate} ({role}) – {company}",
+        "Background verification request",
+        ("{sender} from {company} HR requests a background verification for <b>{candidate}</b>, joining as <b>{role}</b>.",
+         "{table_html}",
+         "{attached}",
+         "{note}"),
+        "", "",
+    ),
 }
 
 
@@ -174,6 +231,7 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "تحديث بشأن طلبك لوظيفة {role} في {company}",
         "شكرًا لتقدمك يا {name}.",
         ("راجعنا سيرتك الذاتية لوظيفة <b>{role}</b>. حصلت على <b>{score}</b>، وهي أقل من درجة التأهل البالغة {threshold}، لذا لن نمضي قدمًا في طلبك في الوقت الحالي.",
+         "{reason}",
          "نشجعك على التقدم للوظائف المستقبلية التي تناسب خبرتك."),
         "",
     ),
@@ -189,6 +247,7 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "تحديث بشأن طلبك لوظيفة {role} في {company}",
         "شكرًا لأدائك الاختبار التجريبي يا {name}.",
         ("حصلت على <b>{score}%</b> في الاختبار التجريبي لوظيفة <b>{role}</b>، وهي أقل من درجة التأهل البالغة {threshold}%. لن نمضي قدمًا في طلبك في الوقت الحالي.",
+         "{reason}",
          "نقدّر الوقت الذي بذلته ونشجعك على التقدم للوظائف المستقبلية."),
         "",
     ),
@@ -203,6 +262,7 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "تحديث بشأن طلبك لوظيفة {role} في {company}",
         "شكرًا لحضورك المقابلة يا {name}.",
         ("حصلت مقابلتك لوظيفة <b>{role}</b> على <b>{score}</b>، وهي أقل من درجة التأهل البالغة {threshold}. لن نمضي قدمًا في طلبك في الوقت الحالي.",
+         "{reason}",
          "شكرًا على الجهد الذي بذلته في كل جولة."),
         "",
     ),
@@ -265,6 +325,55 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         ("{resolution}",),
         "عرض الطلب",
     ),
+    "drive_selected": (
+        "تهانينا! اجتزت جميع جولات وظيفة {role} في {company}",
+        "تهانينا يا {name}!",
+        ("اجتزت فرز السيرة الذاتية والاختبار التجريبي والمقابلة لوظيفة <b>{role}</b>.",
+         "سيتواصل معك فريق الموارد البشرية قريبًا بالخطوات التالية للالتحاق."),
+        "",
+    ),
+    "ops_handover": (
+        "{count} مرشح مختار لوظيفة {role} – {company}",
+        "المرشحون المختارون لوظيفة {role}",
+        ("يشارك {sender} من الموارد البشرية في {company} عدد {count} من المرشحين الذين اجتازوا فرز السيرة الذاتية والاختبار التجريبي والمقابلة. سيرهم الذاتية مرفقة.",
+         "{table_html}",
+         "{note}"),
+        "",
+    ),
+    "onboarding_invite": (
+        "ابدأ إجراءات التحاقك في {company} – {role}",
+        "مرحبًا بك يا {name}!",
+        ("بدأت إجراءات التحاقك بوظيفة <b>{role}</b>. سجّل الدخول إلى بوابة الالتحاق بهذه البيانات:",
+         "<table style='border-collapse:collapse;margin:6px 0 14px'><tr><td style='padding:6px 0 6px 14px;color:#5b6b73'>معرّف الالتحاق</td><td style='font-weight:700;font-family:monospace;font-size:16px' dir='ltr'>{login_id}</td></tr>"
+         "<tr><td style='padding:6px 0 6px 14px;color:#5b6b73'>كلمة المرور</td><td style='font-weight:700;font-family:monospace;font-size:16px' dir='ltr'>{password}</td></tr></table>",
+         "ستقوم بـ (1) مراجعة الملف الذي أنشأناه من سيرتك الذاتية، (2) رفع مستنداتك، (3) تعبئة نموذج اعرف عميلك (KYC) القصير. "
+         "هذه البيانات لبوابة الالتحاق فقط؛ يصلك معرّف الموظف بالبريد بعد إتمام الموارد البشرية للتحقق."),
+        "ابدأ الالتحاق",
+    ),
+    "onboarding_reupload": (
+        "يرجى رفع {document} مرة أخرى",
+        "مرحبًا {name}، أحد المستندات يحتاج إلى انتباهك.",
+        ("راجعت الموارد البشرية <b>{document}</b> وتحتاج إلى رفعه مرة أخرى.",
+         "السبب: {reason}",
+         "سجّل الدخول إلى بوابة الالتحاق بمعرّف الالتحاق <b style='font-family:monospace' dir='ltr'>{login_id}</b> وارفعه مرة أخرى."),
+        "افتح بوابة الالتحاق",
+    ),
+    "onboarding_received": (
+        "استلمنا بيانات التحاقك – {company}",
+        "شكرًا لك يا {name}!",
+        ("اكتملت نماذج ومستندات التحاقك بوظيفة <b>{role}</b>.",
+         "ستتحقق الموارد البشرية الآن من مستنداتك وتجري التحقق من الخلفية. يصلك معرّف الموظف وكلمة المرور بالبريد بعد ذلك."),
+        "",
+    ),
+    "bgv_request": (
+        "طلب تحقق من الخلفية: {candidate} ({role}) – {company}",
+        "طلب تحقق من الخلفية",
+        ("يطلب {sender} من الموارد البشرية في {company} التحقق من خلفية <b>{candidate}</b> الذي سينضم بوظيفة <b>{role}</b>.",
+         "{table_html}",
+         "{attached}",
+         "{note}"),
+        "",
+    ),
 }
 
 # Words passed into templates as values that are interface text, not data.
@@ -285,13 +394,22 @@ def format_score(value: float | None) -> str:
     return str(int(value)) if value.is_integer() else f"{value:.1f}"
 
 
-def render(kind: str, to: str, *, lang: str | None = None, **context: object) -> Email:
-    """Build one email in the recipient's language (``lang`` or their saved preference)."""
+def render(kind: str, to: str, *, lang: str | None = None, link_path: str | None = None,
+           attachments: tuple[tuple[str, bytes, str], ...] = (), **context: object) -> Email:
+    """Build one email in the recipient's language (``lang`` or their saved preference).
+
+    ``link_path`` replaces the button's default link (e.g. a one-click sign-in link). A context
+    value given as ``{"en": …, "ar": …}`` is resolved to the recipient's language; paragraphs
+    that come out empty are left out.
+    """
     from . import i18n
 
     cfg = get_settings()
     lang = i18n.normalize_lang(lang) if lang else i18n.lang_for_email(to)
+    context = {k: (v.get(lang) or v.get("en") or "") if isinstance(v, dict) and "en" in v else v for k, v in context.items()}
+    context.setdefault("reason", "")
     subject_t, headline_t, paragraphs_t, button, path = _TEMPLATES[kind]
+    path = link_path or path
     rtl = False
     if lang == "ar" and kind in _TEMPLATES_AR:
         subject_t, headline_t, paragraphs_t, button = _TEMPLATES_AR[kind]
@@ -300,10 +418,11 @@ def render(kind: str, to: str, *, lang: str | None = None, **context: object) ->
         if not context.get("name") or context.get("name") == "there":
             context["name"] = "عزيزي"
     values = {"company": cfg.company_name, "ttl": cfg.otp_ttl_minutes, "name": "there", **context}
-    safe = {key: html.escape(str(value)) for key, value in values.items()}
+    # Keys ending in "_html" carry markup built by the app (e.g. a table); everything else is escaped.
+    safe = {key: str(value) if key.endswith("_html") else html.escape(str(value)) for key, value in values.items()}
     subject = subject_t.format(**values)
     headline = headline_t.format(**safe)
-    body = "".join(f"<p style='margin:0 0 14px;line-height:1.6'>{p.format(**safe)}</p>" for p in paragraphs_t)
+    body = "".join(f"<p style='margin:0 0 14px;line-height:1.6'>{text}</p>" for text in (p.format(**safe) for p in paragraphs_t) if text.strip())
     link = f"{cfg.public_base_url}{path}"
     button_html = (
         f"<a href='{link}' style='display:inline-block;background:{BRAND};color:#fff;text-decoration:none;"
@@ -323,12 +442,13 @@ def render(kind: str, to: str, *, lang: str | None = None, **context: object) ->
   </div>
   <div style="padding:16px 28px;background:#f4f8f8;color:#5b6b73;font-size:12px">{footer}</div>
 </div></body></html>"""
-    text = re.sub(r"<br\s*/?>", "\n", "\n\n".join([headline_t.format(**values)] + [p.format(**values) for p in paragraphs_t]))
+    text = re.sub(r"<br\s*/?>", "\n", "\n\n".join([headline_t.format(**values)] + [t for t in (p.format(**values) for p in paragraphs_t) if t.strip()]))
     text = re.sub(r"</tr>", "\n", text)
     text = re.sub(r"<[^>]+>", " ", text)
     if button:
         text += f"\n\n{button}: {link}"
-    return Email(kind=kind, to=to, subject=subject, html=html_body, text=html.unescape(re.sub(r"[ \t]+", " ", text)))
+    return Email(kind=kind, to=to, subject=subject, html=html_body, text=html.unescape(re.sub(r"[ \t]+", " ", text)),
+                 attachments=tuple(attachments))
 
 
 def send(email: Email, *, application_id: int | None = None) -> bool:
@@ -353,8 +473,20 @@ def _log_subject(email: Email) -> str:
 
 
 def send_stage_email(kind: str, application: dict, *, score: float, threshold: float, next_threshold: float | None = None) -> bool:
+    link_path = None
+    reason: Any = ""
+    if application.get("source") == "drive":
+        # HR-uploaded candidates have never signed in: the button signs them straight in.
+        from . import auth
+
+        link_path = auth.candidate_link_path(application["email"], int(application["id"]))
+    if kind in {"ats_rejection", "test_rejection", "interview_rejection"}:
+        from .services import bulk_screening
+
+        reason = bulk_screening.rejection_reason(application, kind)
     email = render(
         kind, application["email"],
+        link_path=link_path, reason=reason,
         name=(application.get("full_name") or "there").split(" ")[0],
         role=application["role_title"],
         score=format_score(score), threshold=format_score(threshold),
@@ -399,6 +531,9 @@ def _send_smtp(email: Email) -> None:
     message["Subject"] = email.subject
     message.set_content(email.text)
     message.add_alternative(email.html, subtype="html")
+    for name, data, mime in email.attachments:
+        main, _, sub = (mime or "application/octet-stream").partition("/")
+        message.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=20) as server:
         if cfg.smtp_use_tls:
             server.starttls()
@@ -411,6 +546,19 @@ def _send_ses(email: Email) -> None:
     import boto3
 
     cfg = get_settings()
+    if email.attachments:  # SES needs a raw MIME message for attachments
+        message = EmailMessage()
+        message["From"] = _sender()
+        message["To"] = email.to
+        message["Subject"] = email.subject
+        message.set_content(email.text)
+        message.add_alternative(email.html, subtype="html")
+        for name, data, mime in email.attachments:
+            main, _, sub = (mime or "application/octet-stream").partition("/")
+            message.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
+        boto3.client("ses", region_name=cfg.aws_region).send_raw_email(
+            Source=_sender(), Destinations=[email.to], RawMessage={"Data": message.as_bytes()})
+        return
     boto3.client("ses", region_name=cfg.aws_region).send_email(
         Source=_sender(),
         Destination={"ToAddresses": [email.to]},
@@ -428,5 +576,8 @@ def _send_console(email: Email) -> None:
     safe_to = re.sub(r"[^a-z0-9]+", "_", email.to.lower())
     path = cfg.outbox_dir / f"{stamp}_{email.kind}_{safe_to}.html"
     path.write_text(email.html, encoding="utf-8")
+    for name, data, _mime in email.attachments:
+        (cfg.outbox_dir / f"{stamp}_{email.kind}_{safe_to}__{re.sub(r'[^A-Za-z0-9._-]+', '_', name)}").write_bytes(data)
     bar = "─" * 64
-    print(f"\n{bar}\n📧  EMAIL ({email.kind})\nTo:      {email.to}\nSubject: {email.subject}\n\n{email.text}\n\nSaved:   {path}\n{bar}\n", flush=True)
+    files = f"\nFiles:   {', '.join(name for name, _, _ in email.attachments)}" if email.attachments else ""
+    print(f"\n{bar}\n📧  EMAIL ({email.kind})\nTo:      {email.to}\nSubject: {email.subject}\n\n{email.text}\n\nSaved:   {path}{files}\n{bar}\n", flush=True)

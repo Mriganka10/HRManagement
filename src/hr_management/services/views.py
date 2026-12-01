@@ -25,7 +25,8 @@ def candidate_application(app: dict) -> dict:
         "role": role.public() if role else {"key": app["role_key"], "title": app["role_title"]},
         "role_title": app["role_title"],
         "full_name": app["full_name"],
-        "stage": pipeline.stage_view(app["stage"]),
+        "source": app.get("source") or "portal",
+        "stage": pipeline.stage_view(app["stage"], app.get("source")),
         "thresholds": pipeline.thresholds(),
         "created_at": app["created_at"],
         "updated_at": app["updated_at"],
@@ -48,6 +49,10 @@ def candidate_application(app: dict) -> dict:
 def _onboarding_summary(app: dict) -> dict | None:
     record = db.fetch_one("SELECT status, submitted_at, employee_id FROM onboarding WHERE application_id = ?", (app["id"],))
     if not record:
+        # Candidates onboarded from HR's onboarding list (resume drive) have an onboarding case instead.
+        record = db.fetch_one("SELECT status, completed_at AS submitted_at, employee_id FROM onboarding_cases "
+                              "WHERE application_id = ? AND status <> 'withdrawn' ORDER BY id DESC", (app["id"],))
+    if not record:
         return None
     employee = db.fetch_one("SELECT employee_code, date_of_joining FROM employees WHERE id = ?", (record["employee_id"],)) if record.get("employee_id") else None
     return {"status": record["status"], "submitted_at": record.get("submitted_at"),
@@ -63,7 +68,8 @@ def hr_row(app: dict) -> dict:
         "role_key": app["role_key"],
         "role_title": app["role_title"],
         "experience_years": app["experience_years"],
-        "stage": pipeline.stage_view(app["stage"]),
+        "source": app.get("source") or "portal",
+        "stage": pipeline.stage_view(app["stage"], app.get("source")),
         "ats_score": app.get("ats_score"),
         "test_percent": app.get("test_percent"),
         "interview_score": app.get("interview_score"),

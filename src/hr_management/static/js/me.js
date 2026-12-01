@@ -3,12 +3,13 @@
   'use strict';
   const H = window.HRM;
   const { esc, api, toast, act, fmt, money, date, time, pill, table, bars, animateIn, formDialog, confirmDialog, options, openDrawer, closeDrawer, label } = H;
+  const STATUS_LABELS = H.STATUS_LABELS;
   let me = null;
   let content = null;
   const chatHistory = [];
 
   async function boot() {
-      try { me = await api('/api/auth/me'); } catch (_) { window.location.href = '/login'; return; }
+    try { me = await api('/api/auth/me'); } catch (_) { window.location.href = '/login'; return; }
     const nav = [
       { group: 'My work', items: [
         { path: '/', label: 'Home', icon: 'home' }, { path: '/assistant', label: 'HR assistant', icon: 'spark' },
@@ -70,7 +71,7 @@
         <div class="panel"><div class="spread"><h3>Leave balance</h3><a href="#/leave">Apply</a></div>
           <div class="stack" style="margin-top:12px">${d.balances.filter((b) => b.paid).slice(0, 4).map((b) => `<div class="spread"><span>${esc(b.name)}</span><b class="num">${fmt(b.available)} <span class="faint">/ ${fmt(b.entitled)}</span></b></div>`).join('')}</div></div>
         <div class="panel"><h3>This month</h3>
-          <div class="stack" style="margin-top:12px">${[['Present', d.month.present + d.month.late], ['Late', d.month.late], ['On leave', d.month.on_leave], ['Absent', d.month.absent]].map(([k, v]) => `<div class="spread"><span>${k}</span><b class="num">${v}</b></div>`).join('')}</div></div>
+          <div class="stack" style="margin-top:12px">${[['Present', d.month.present + d.month.late], ['Late', d.month.late], ['Planned Leave', d.month.planned_leave], ['Unplanned Leave', d.month.unplanned_leave], ['LWP', d.month.lwp]].map(([k, v]) => `<div class="spread"><span>${k}</span><b class="num">${v}</b></div>`).join('')}</div></div>
       </div>
       <div class="grid-2">
         <div class="panel"><h3>Waiting on others</h3>
@@ -94,31 +95,295 @@
       const node = document.getElementById('clock');
       if (!node) { clearInterval(clockTimer); return; }
       node.textContent = now.toLocaleTimeString(H.locale, { hour: '2-digit', minute: '2-digit' });
-      document.getElementById('today-date').textContent = now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+      document.getElementById('today-date').textContent = now.toLocaleDateString(H.locale, { weekday: 'long', day: 'numeric', month: 'long' });
     };
     tick();
     clockTimer = setInterval(tick, 15000);
     const state = document.getElementById('check-state');
     const actions = document.getElementById('check-actions');
     if (!workingDay) { state.innerHTML = '<span class="faint">No check-in needed today.</span>'; return; }
-    if (today && today.status === 'on_leave') { state.innerHTML = 'You are on leave today.'; return; }
+    if (today && today.status === 'on_leave') { state.innerHTML = 'You are on planned leave today.'; return; }
     if (!today || !today.check_in) {
       state.innerHTML = '<span class="faint">You have not checked in yet.</span>';
       actions.innerHTML = '<button class="btn mint" id="check-in">Check in</button>';
-      document.getElementById('check-in').addEventListener('click', async (e) => {
-        const r = await act(e.currentTarget, 'Checking in…', () => api('/api/me/attendance/check-in', { method: 'POST' }));
-        if (r) { toast(`Checked in at ${time(r.today.check_in)}${r.today.status === 'late' ? ' (late)' : ''}.`, 'ok'); clockWidget(r.today, true); }
-      });
+      document.getElementById('check-in').addEventListener('click', () => checkInDialog((t) => clockWidget(t, true)));
     } else if (!today.check_out) {
-      state.innerHTML = `Checked in at <b>${time(today.check_in)}</b> ${today.status === 'late' ? pill('late') : ''}`;
+      state.innerHTML = `Checked in at <b>${time(today.check_in)}</b> ${today.status === 'late' ? pill('late') : ''}${checkInHow(today)}`;
       actions.innerHTML = '<button class="btn ghost" id="check-out">Check out</button>';
       document.getElementById('check-out').addEventListener('click', async (e) => {
         const r = await act(e.currentTarget, 'Checking out…', () => api('/api/me/attendance/check-out', { method: 'POST' }));
         if (r) { toast(`Checked out at ${time(r.today.check_out)}.`, 'ok'); clockWidget(r.today, true); }
       });
     } else {
-      state.innerHTML = `Done for today: <b>${time(today.check_in)}</b> – <b>${time(today.check_out)}</b>`;
+      state.innerHTML = `Done for today: <b>${time(today.check_in)}</b> – <b>${time(today.check_out)}</b>${checkInHow(today)}`;
     }
+  }
+
+  // ---------------------------------------------------------------- check-in: camera or fingerprint
+  // Location is read once, at the moment of check-in (no tracking). If the device cannot give it,
+  // the employee types where they are working from.
+  const METHOD_LABELS = { face: 'Face', biometric: 'Fingerprint', web: 'One click', correction: 'Correction' };
+  function checkInHow(t) {
+    const how = METHOD_LABELS[t.check_in_method];
+    const where = t.check_in_lat !== null && t.check_in_lat !== undefined ? 'location captured' : t.check_in_place ? `<span data-no-i18n>${esc(t.check_in_place)}</span>` : '';
+    return how ? `<div class="faint small" style="margin-top:4px">${esc(how)} check-in${where ? ` · <span>${where}</span>` : ''}</div>` : '';
+  }
+
+  const b64u = {
+    toBuf: (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0)).buffer,
+    from: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  };
+  function credentialJSON(cred) {
+    if (typeof cred.toJSON === 'function') { try { return cred.toJSON(); } catch (_) { /* fall back below */ } }
+    const r = cred.response;
+    const out = { id: cred.id, rawId: b64u.from(cred.rawId), type: cred.type, clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {},
+      authenticatorAttachment: cred.authenticatorAttachment || undefined, response: { clientDataJSON: b64u.from(r.clientDataJSON) } };
+    if (r.attestationObject) {
+      out.response.attestationObject = b64u.from(r.attestationObject);
+      if (r.getTransports) out.response.transports = r.getTransports();
+    } else {
+      out.response.authenticatorData = b64u.from(r.authenticatorData);
+      out.response.signature = b64u.from(r.signature);
+      out.response.userHandle = r.userHandle ? b64u.from(r.userHandle) : null;
+    }
+    return out;
+  }
+  const deviceLabel = () => {
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android phone';
+    if (/Windows/.test(ua)) return 'Windows PC';
+    if (/Mac OS X/.test(ua)) return 'Mac';
+    if (/Linux/.test(ua)) return 'Linux PC';
+    return 'This device';
+  };
+  const webauthnError = (error) => (error && error.name === 'NotAllowedError' ? 'Fingerprint was cancelled or not recognised. Please try again.'
+    : error && error.name === 'InvalidStateError' ? 'This device is already set up.'
+      : error && error.name === 'SecurityError' ? 'Fingerprint check-in needs the portal opened by its name (https, or http://localhost).' : (error && error.message) || 'Fingerprint did not work. Please try again.');
+
+  async function checkInDialog(onDone) {
+    let opts;
+    try { opts = await api('/api/me/check-in/options'); } catch (error) { toast(error.message, 'error'); return; }
+    const methods = opts.methods;
+    let tab = methods.includes('face') ? 'face' : methods[0];
+    let stream = null;
+    let location = null;          // {latitude, longitude, accuracy}
+    let locState = 'asking';      // asking | ok | none
+    const enrolShots = [];
+    const dialog = document.createElement('dialog');
+    dialog.className = 'wide checkin-dialog';
+    document.body.appendChild(dialog);
+    const stopCamera = () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } };
+    dialog.addEventListener('close', () => { stopCamera(); dialog.remove(); });
+
+    // One location reading, now.
+    const readLocation = () => new Promise((resolve) => {
+      if (!navigator.geolocation) { resolve(null); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy) }),
+        () => resolve(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    });
+    readLocation().then((loc) => { location = loc; locState = loc ? 'ok' : 'none'; paintLocation(); });
+    const place = () => (dialog.querySelector('#ci-place') || {}).value || '';
+    const locationPayload = () => (location ? { ...location, place: place().trim() } : { place: place().trim() });
+    const locationReady = () => {
+      if (locState === 'ok' || !opts.location_required) return true;
+      if (locState === 'asking') { toast('Getting your location… one moment.', 'info'); return false; }
+      if (place().trim().length < 3) { toast('Type where you are working from (for example: Home – Salt Lake, Kolkata).', 'error'); dialog.querySelector('#ci-place').focus(); return false; }
+      return true;
+    };
+    function paintLocation() {
+      const box = dialog.querySelector('#ci-location');
+      if (!box) return;
+      const keep = place();
+      box.innerHTML = locState === 'asking' ? '<span class="spinner dark"></span> Getting your location…'
+        : locState === 'ok' ? `<b>Location captured</b> <span class="faint">(± ${esc(String(location.accuracy))} m) – only for this check-in, not tracked.</span>`
+          : `<label class="field">Your location could not be read. Where are you working from?${opts.location_required ? '' : ' <span class="faint">(optional)</span>'}
+              <input class="input" id="ci-place" maxlength="200" placeholder="e.g. Home – Salt Lake, Kolkata" value="${esc(keep)}"></label>
+             <span class="faint small">To share it automatically, allow location for this site in your browser and try again.</span>`;
+      box.className = `ci-location ${locState}`;
+    }
+
+    async function startCamera() {
+      const video = dialog.querySelector('video');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('This browser cannot use the camera.', 'error'); return false; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      } catch (error) {
+        toast(error && error.name === 'NotAllowedError' ? 'Camera permission was refused. Allow the camera for this site and try again.'
+          : error && error.name === 'NotFoundError' ? 'No camera was found on this device.' : 'The camera could not be started.', 'error');
+        return false;
+      }
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      await new Promise((ok) => { if (video.videoWidth) ok(); else video.addEventListener('loadedmetadata', ok, { once: true }); });
+      dialog.querySelector('.cam').classList.add('live');
+      return true;
+    }
+    const snap = () => new Promise((resolve) => {
+      const video = dialog.querySelector('video');
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.9);
+    });
+    const say = (text) => { const n = dialog.querySelector('#cam-say'); if (n) { n.textContent = text; n.hidden = !text; } };
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const done = (t) => {
+      toast(`Checked in at ${time(t.check_in)}${t.status === 'late' ? ' (late)' : ''}.`, 'ok');
+      dialog.close();
+      onDone(t);
+    };
+
+    function faceBody() {
+      const f = opts.face;
+      if (!f.available) return `<div class="empty">${esc(f.reason || 'Face check-in is not available.')}</div>`;
+      const prof = f.profile;
+      const cam = `<div class="cam"><video playsinline muted></video><div class="cam-guide" aria-hidden="true"></div><div class="cam-say" id="cam-say" hidden></div>
+        <div class="cam-off">Camera is off</div></div>`;
+      if (prof.status === 'pending') return '<div class="stage-band active"><div><h3>Waiting for HR approval</h3><p>HR is checking your face check-in photos. Until then, check in with your fingerprint.</p></div></div>';
+      if (prof.status === 'none' || prof.status === 'rejected') {
+        return `${prof.status === 'rejected' ? `<div class="stage-band rejected"><div><h3>Please set it up again</h3><p>${esc(prof.note || 'HR did not accept the photos.')}</p></div></div>` : ''}
+          <p class="muted" style="margin:0">Set up face check-in once: take <b>${f.photos} photos</b> of your face. HR approves them, then you check in by looking at the camera.</p>
+          ${cam}<div class="shots" id="enrol-shots">${Array.from({ length: f.photos }, (_, i) => `<span class="shot-slot">${i + 1}</span>`).join('')}</div>
+          <div class="row"><button class="btn ghost" id="cam-start">Start camera</button><button class="btn" id="enrol-take" disabled>Take photo 1 of ${f.photos}</button>
+          <button class="btn mint" id="enrol-send" disabled>Send to HR</button></div>`;
+      }
+      return `<p class="muted" style="margin:0">Look at the camera. ${opts.liveness ? 'When asked, turn your head slightly to one side.' : ''}</p>${cam}
+        <div class="row"><button class="btn ghost" id="cam-start">Start camera</button><button class="btn mint" id="face-go" disabled>Check in with my face</button></div>`;
+    }
+
+    function fingerBody() {
+      const b = opts.biometric;
+      if (!b.available) return '<div class="empty">Fingerprint check-in is not available on this server.</div>';
+      if (!window.PublicKeyCredential) return '<div class="empty">This browser does not support fingerprint sign-in. Use Chrome, Edge or Safari, or check in with the camera.</div>';
+      const list = b.devices.length ? `<ul class="device-list">${b.devices.map((d) => `<li><b>${esc(d.label)}</b> <span class="faint small">added ${date(d.created_at)}${d.last_used_at ? `, last used ${date(d.last_used_at)}` : ''}</span>
+        <button class="btn ghost small" data-remove-device="${d.id}">Remove</button></li>`).join('')}</ul>` : '<p class="faint">No device set up yet.</p>';
+      return `<p class="muted" style="margin:0">Use the fingerprint sensor of your phone or laptop (Android, iPhone, Windows Hello, Touch ID). Your fingerprint stays on your device; the portal only gets a signed confirmation.</p>
+        <div id="finger-support" class="faint small"></div>
+        <h4 style="margin:4px 0 0">Your devices</h4>${list}
+        <div class="row"><button class="btn ghost" id="finger-add">Set up fingerprint on this device</button>
+          <button class="btn mint" id="finger-go" ${b.devices.length ? '' : 'disabled'}>Check in with fingerprint</button></div>`;
+    }
+
+    function paint() {
+      stopCamera();
+      enrolShots.length = 0;
+      const tabs = methods.length > 1 ? `<div class="tabs" role="tablist">${methods.map((m) => `<button role="tab" data-ci-tab="${m}" aria-selected="${m === tab}">${m === 'face' ? 'Camera' : m === 'biometric' ? 'Fingerprint' : 'One click'}</button>`).join('')}</div>` : '';
+      const body = tab === 'face' ? faceBody() : tab === 'biometric' ? fingerBody()
+        : '<p class="muted">Check in with one click.</p><div class="row"><button class="btn mint" id="button-go">Check in</button></div>';
+      dialog.innerHTML = `<div class="stack"><div class="spread"><h3 style="margin:0">Check in</h3><button class="btn ghost small" data-close-ci>Close</button></div>
+        ${tabs}<div id="ci-location"></div><div class="stack ci-body">${body}</div></div>`;
+      paintLocation();
+      dialog.querySelector('[data-close-ci]').addEventListener('click', () => dialog.close());
+      dialog.querySelectorAll('[data-ci-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.ciTab; paint(); }));
+      bind();
+    }
+
+    function bind() {
+      const $ = (id) => dialog.querySelector(`#${id}`);
+      if ($('cam-start')) $('cam-start').addEventListener('click', async (e) => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        if (await startCamera()) { ['enrol-take', 'face-go'].forEach((id) => { if ($(id)) $(id).disabled = false; }); } else button.disabled = false;
+      });
+      if ($('enrol-take')) $('enrol-take').addEventListener('click', async (e) => {
+        const button = e.currentTarget;
+        const blob = await snap();
+        enrolShots.push(blob);
+        const slot = dialog.querySelectorAll('.shot-slot')[enrolShots.length - 1];
+        slot.innerHTML = `<img alt="" src="${URL.createObjectURL(blob)}">`;
+        slot.classList.add('taken');
+        const total = opts.face.photos;
+        if (enrolShots.length >= total) { button.disabled = true; button.textContent = 'All photos taken'; $('enrol-send').disabled = false; } else {
+          button.textContent = `Take photo ${enrolShots.length + 1} of ${total}`;
+          say(enrolShots.length === 1 ? 'Good. Tilt your head very slightly for the next one.' : 'One more.');
+        }
+      });
+      if ($('enrol-send')) $('enrol-send').addEventListener('click', async (e) => {
+        const body = new FormData();
+        enrolShots.slice(0, 3).forEach((b, i) => body.append(`photo${i + 1}`, b, `photo${i + 1}.jpg`));
+        const r = await act(e.currentTarget, 'Sending…', () => api('/api/me/face/enroll', { method: 'POST', body }));
+        if (r) {
+          opts.face.profile = r.profile;
+          toast(r.profile.status === 'approved' ? 'Face check-in is ready.' : 'Sent to HR. You can use face check-in once HR approves it.', 'ok');
+          paint();
+        } else {
+          enrolShots.length = 0; paint();
+        }
+      });
+      if ($('face-go')) $('face-go').addEventListener('click', async (e) => {
+        if (!locationReady()) return;
+        const button = e.currentTarget;
+        button.disabled = true;
+        try {
+          say('Look straight at the camera…');
+          await wait(700);
+          const straight = await snap();
+          let turned = null;
+          if (opts.liveness) {
+            say('Now turn your head slightly to one side');
+            await wait(1800);
+            turned = await snap();
+          }
+          say('Checking…');
+          const body = new FormData();
+          body.append('straight', straight, 'straight.jpg');
+          if (turned) body.append('turned', turned, 'turned.jpg');
+          Object.entries(locationPayload()).forEach(([k, v]) => body.append(k, v === null || v === undefined ? '' : String(v)));
+          const r = await api('/api/me/check-in/face', { method: 'POST', body });
+          done(r.today);
+        } catch (error) { say(''); toast(error.message, 'error'); button.disabled = false; }
+      });
+      if ($('finger-support') && window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+        PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((ok) => {
+          if (!ok) $('finger-support').textContent = 'This device does not report a fingerprint sensor (or Windows Hello is not set up). Use a phone or laptop that has one, or the camera.';
+        }).catch(() => {});
+      }
+      if ($('finger-add')) $('finger-add').addEventListener('click', async (e) => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        try {
+          const { publicKey } = await api('/api/me/biometric/register/options', { method: 'POST' });
+          publicKey.challenge = b64u.toBuf(publicKey.challenge);
+          publicKey.user.id = b64u.toBuf(publicKey.user.id);
+          publicKey.excludeCredentials = (publicKey.excludeCredentials || []).map((c) => ({ ...c, id: b64u.toBuf(c.id) }));
+          let cred;
+          try { cred = await navigator.credentials.create({ publicKey }); } catch (error) { throw new Error(webauthnError(error)); }
+          const r = await api('/api/me/biometric/register', { json: { credential: credentialJSON(cred), label: deviceLabel() } });
+          opts.biometric.devices = r.devices;
+          toast('Fingerprint check-in is set up on this device.', 'ok');
+          paint();
+        } catch (error) { toast(error.message, 'error'); button.disabled = false; }
+      });
+      dialog.querySelectorAll('[data-remove-device]').forEach((b) => b.addEventListener('click', async () => {
+        const r = await act(b, 'Removing…', () => api(`/api/me/biometric/${b.dataset.removeDevice}`, { method: 'DELETE' }));
+        if (r) { opts.biometric.devices = r.devices; paint(); }
+      }));
+      if ($('finger-go')) $('finger-go').addEventListener('click', async (e) => {
+        if (!locationReady()) return;
+        const button = e.currentTarget;
+        button.disabled = true;
+        try {
+          const { publicKey } = await api('/api/me/check-in/biometric/options', { method: 'POST' });
+          publicKey.challenge = b64u.toBuf(publicKey.challenge);
+          publicKey.allowCredentials = (publicKey.allowCredentials || []).map((c) => ({ ...c, id: b64u.toBuf(c.id) }));
+          let cred;
+          try { cred = await navigator.credentials.get({ publicKey }); } catch (error) { throw new Error(webauthnError(error)); }
+          const r = await api('/api/me/check-in/biometric', { json: { credential: credentialJSON(cred), location: locationPayload() } });
+          done(r.today);
+        } catch (error) { toast(error.message, 'error'); button.disabled = false; }
+      });
+      if ($('button-go')) $('button-go').addEventListener('click', async (e) => {
+        if (!locationReady()) return;
+        const r = await act(e.currentTarget, 'Checking in…', () => api('/api/me/attendance/check-in', { json: { location: locationPayload() } }));
+        if (r) done(r.today);
+      });
+    }
+
+    paint();
+    dialog.showModal();
   }
 
   // ---------------------------------------------------------------- assistant
@@ -148,6 +413,7 @@
       const ok = node.querySelector('[data-confirm]');
       if (ok) {
         ok.addEventListener('click', async () => {
+          if (r.action.form) { newRequest(r.action.form, r.action.args || {}); return; }  // e.g. a claim needs its PDF bill
           const res = await act(ok, 'Working…', () => api('/api/me/assistant/confirm', { json: { action: r.action } }));
           m.done = true;
           node.querySelector('.action-card').remove();
@@ -246,13 +512,14 @@
     const todayIso = new Date().toISOString().slice(0, 10);
     const s = d.summary;
     view('Attendance', '/attendance', `
-      <div class="kpis">${[['Present', s.present], ['Late', s.late], ['Half day', s.half_day], ['On leave', s.on_leave], ['Absent', s.absent], ['Holidays', s.holiday]].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
+      <div class="kpis">${[['Present', s.present], ['Late', s.late], ['Half day', s.half_day], ['Planned Leave', s.planned_leave], ['Unplanned Leave', s.unplanned_leave], ['LWP', s.lwp], ['Holidays', s.holiday]].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join('')}</div>
+      <p class="faint" style="margin:-4px 0 14px">Unplanned Leave is a working day with no check-in and no approved leave: it is taken from Casual Leave, then Earned Leave. With no balance left it becomes LWP (leave without pay) and is deducted from salary. Missed a check-in? Request a correction.</p>
       <div class="panel"><div class="spread"><div class="row"><button class="btn ghost small" id="prev">Previous</button>
           <h3>${first.toLocaleDateString(H.locale, { month: 'long', year: 'numeric' })}</h3><button class="btn ghost small" id="next">Next</button></div>
         <button class="btn ghost small" id="correct">Request a correction</button></div>
         <div class="calendar" style="margin-top:14px">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<div class="dow">${x}</div>`).join('')}
-          ${'<div></div>'.repeat(pad)}${d.days.map((x) => `<div class="day ${x.status} ${x.date === todayIso ? 'today' : ''}" title="${esc(label(x.status))}${x.holiday ? `: ${esc(x.holiday)}` : ''}">
-            <b>${Number(x.date.slice(8))}</b><small>${x.check_in ? `${time(x.check_in)}${x.check_out ? `–${time(x.check_out)}` : ''}` : x.holiday ? esc(x.holiday) : ['weekend', 'upcoming', 'not_joined'].includes(x.status) ? '' : esc(label(x.status))}</small></div>`).join('')}</div></div>`);
+          ${'<div></div>'.repeat(pad)}${d.days.map((x) => `<div class="day ${x.status} ${x.date === todayIso ? 'today' : ''}" title="${esc(STATUS_LABELS[x.status] || label(x.status))}${x.holiday ? `: ${esc(x.holiday)}` : ''}${x.note && ['unplanned_leave', 'lwp', 'planned_leave'].includes(x.status) ? ` – ${esc(x.note)}` : ''}">
+            <b>${Number(x.date.slice(8))}</b><small>${x.check_in ? `${time(x.check_in)}${x.check_out ? `–${time(x.check_out)}` : ''}` : x.holiday ? esc(x.holiday) : ['weekend', 'upcoming', 'not_joined', 'not_recorded'].includes(x.status) ? '' : esc(STATUS_LABELS[x.status] || label(x.status))}</small></div>`).join('')}</div></div>`);
     document.getElementById('prev').addEventListener('click', () => { calMonth.month -= 1; if (calMonth.month < 1) { calMonth.month = 12; calMonth.year -= 1; } attendance(); });
     document.getElementById('next').addEventListener('click', () => { calMonth.month += 1; if (calMonth.month > 12) { calMonth.month = 1; calMonth.year += 1; } attendance(); });
     document.getElementById('correct').addEventListener('click', () => newRequest('attendance_correction'));
@@ -266,7 +533,7 @@
     view('Payslips', '/payslips', `
       ${st ? `<div class="panel"><h3>Salary structure</h3><p class="muted">Annual CTC <b>${money(st.annual_ctc)}</b>, effective ${date(st.effective_from)}</p>
         <div class="kpis">${[['Basic', st.components.basic], ['HRA', st.components.hra], ['Special allowance', st.components.special_allowance], ['Employer PF', st.components.employer_pf]].map(([k, v]) => `<div class="kpi"><b class="num" style="font-size:1.35rem">${money(v)}</b><span>${k} / month</span></div>`).join('')}</div></div>` : ''}
-      <div class="panel"><h3>Payslips</h3>${d.payslips.length ? d.payslips.map((p) => `<details class="policy" style="margin-top:10px"><summary><span>${new Date(`${p.period}-01`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</span>
+      <div class="panel"><h3>Payslips</h3>${d.payslips.length ? d.payslips.map((p) => `<details class="policy" style="margin-top:10px"><summary><span>${new Date(`${p.period}-01`).toLocaleDateString(H.locale, { month: 'long', year: 'numeric' })}</span>
           <span class="row"><b class="num">${money(p.net_pay)}</b><a href="/api/me/payslips/${p.id}/view" target="_blank" rel="noopener">Open</a></span></summary>
           <div><div class="grid-2"><div><h4>Earnings</h4>${Object.entries(p.earnings).map(([k, v]) => `<div class="spread"><span>${esc(k)}</span><span class="num">${money(v)}</span></div>`).join('')}</div>
             <div><h4>Deductions</h4>${Object.entries(p.deductions).map(([k, v]) => `<div class="spread"><span>${esc(k)}</span><span class="num">${money(v)}</span></div>`).join('') || '<span class="faint">None</span>'}</div></div>
@@ -289,15 +556,17 @@
     content.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', () => newRequest(b.dataset.new)));
   }
 
-  async function newRequest(kind) {
+  async function newRequest(kind, prefill = {}) {
     const meta = requestMeta || (await api('/api/me/requests'));
     requestMeta = meta;
     const kinds = {
       ticket: `<label class="field">Category<select class="input" name="category">${options(meta.ticket_categories)}</select></label>
         <label class="field">Subject<input class="input" name="subject" required maxlength="200"></label><label class="field">Details<textarea class="input" name="description" rows="4"></textarea></label>`,
-      reimbursement: `<div class="two"><label class="field">Category<select class="input" name="category">${options(meta.reimbursement_categories)}</select></label>
-        <label class="field">Amount (₹)<input class="input" name="amount" type="number" min="1" step="0.01" required></label></div>
-        <label class="field">Description<textarea class="input" name="description" rows="3"></textarea></label><label class="field">Receipt <span class="hint">PDF, PNG or JPG</span><input class="input" name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg"></label>`,
+      reimbursement: `<div class="two"><label class="field">Category<select class="input" name="category">${options(meta.reimbursement_categories, prefill.category)}</select></label>
+        <label class="field">Amount (₹)<input class="input" name="amount" type="number" min="1" step="0.01" required value="${esc(prefill.amount || '')}"></label></div>
+        <label class="field">Description<textarea class="input" name="description" rows="3">${esc(prefill.description || '')}</textarea></label>
+        <label class="bill-drop" id="bill-drop"><input name="attachment" type="file" accept="application/pdf,.pdf" required>
+          <span class="bill-icon" aria-hidden="true">PDF</span><span><b id="bill-name">Attach the bill</b><span class="hint">Required. PDF only, up to 5 MB. No bill, no request.</span></span></label>`,
       document: `<label class="field">Document<select class="input" name="category">${options(meta.document_types)}</select></label><label class="field">Purpose<textarea class="input" name="description" rows="2"></textarea></label>`,
       attendance_correction: `<div class="three"><label class="field">Date<input class="input" type="date" name="work_date" required max="${new Date().toISOString().slice(0, 10)}"></label>
         <label class="field">Check-in<input class="input" type="time" name="check_in_time" required value="09:30"></label><label class="field">Check-out<input class="input" type="time" name="check_out_time" value="18:30"></label></div>
@@ -305,12 +574,29 @@
       exit: `<p class="muted">Your resignation goes to HR, who confirm your last working day. Notice period: 60 days (15 during probation).</p>
         <label class="field">Proposed last working day<input class="input" type="date" name="last_working_day" required></label><label class="field">Reason (optional)<textarea class="input" name="description" rows="3"></textarea></label>`,
     };
-    formDialog(meta.kinds[kind], `<input type="hidden" name="kind" value="${kind}">${kinds[kind]}`, kind === 'exit' ? 'Submit resignation' : 'Submit', async (_, form) => {
+    const dialog = formDialog(meta.kinds[kind], `<input type="hidden" name="kind" value="${kind}">${kinds[kind]}`, kind === 'exit' ? 'Submit resignation' : 'Submit', async (_, form) => {
+      if (kind === 'reimbursement') {
+        const bill = form.querySelector('input[name=attachment]').files[0];
+        if (!bill) throw new Error('Attach the bill as a PDF. Reimbursement requests need a bill.');
+        if (!/\.pdf$/i.test(bill.name) || (bill.type && bill.type !== 'application/pdf')) throw new Error('The bill must be a PDF file. Other formats are not accepted.');
+        if (bill.size > 5 * 1024 * 1024) throw new Error('Attachments must be 5 MB or smaller.');
+      }
       const r = await api('/api/me/requests', { method: 'POST', body: new FormData(form) });
       toast(`${r.request.ref} sent to HR.`, 'ok');
       if (window.location.hash.startsWith('#/requests')) requests();
       return true;
     });
+    const drop = dialog.querySelector('#bill-drop');
+    if (drop) {
+      drop.querySelector('input').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        const ok = file && /\.pdf$/i.test(file.name) && (!file.type || file.type === 'application/pdf') && file.size <= 5 * 1024 * 1024;
+        drop.classList.toggle('done', Boolean(ok));
+        drop.classList.toggle('bad', Boolean(file && !ok));
+        dialog.querySelector('#bill-name').textContent = file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : 'Attach the bill';
+        if (file && !ok) toast('The bill must be a PDF file. Other formats are not accepted.', 'error');
+      });
+    }
   }
 
   async function requestDetail({ id }) {
@@ -319,6 +605,7 @@
     view(`${r.ref}`, '/requests', `<div class="panel stack"><div class="spread"><div><h2>${esc(r.subject)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(r.kind_label)} – raised ${date(r.created_at, true)}</p></div>${pill(r.status)}</div>
       ${r.description ? `<p style="white-space:pre-wrap">${esc(r.description)}</p>` : ''}
       <dl class="kv">${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
+        ${r.attachment_key ? `<dt>${r.kind === 'reimbursement' ? 'Bill' : 'Attachment'}</dt><dd><a href="/api/me/requests/${r.id}/attachment" target="_blank" rel="noopener">Open (PDF)</a></dd>` : ''}
         ${Object.entries(r.payload || {}).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join('')}${r.resolution ? `<dt>HR response</dt><dd>${esc(r.resolution)}</dd>` : ''}</dl>
       <h3>Conversation</h3><div class="transcript">${r.comments.map((c) => `<article><b>${esc(c.author)}</b> <span class="faint">${date(c.created_at, true)}</span><p>${esc(c.body)}</p></article>`).join('') || '<span class="faint">No messages yet.</span>'}</div>
       ${['open', 'in_progress'].includes(r.status) ? `<form class="row" id="comment-form"><input class="input" name="body" placeholder="Add a message for HR" style="flex:1" maxlength="2000"><button class="btn">Send</button></form>` : ''}

@@ -39,6 +39,19 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_TEST_GRACE_SECONDS` | `60` | Network grace period after the timer ends |
 | `HRM_INTERVIEW_MODE` | `standard` | `quick` = 5, `standard` = 8, `deep` = 10 questions |
 | `HRM_MAX_UPLOAD_MB` | `5` | Maximum size for resumes and receipts |
+| `HRM_CANDIDATE_LINK_DAYS` | `14` | How long the one-click links in emails to resume-drive candidates stay valid |
+
+## Resume drive (Microsoft SharePoint / OneDrive)
+
+All empty = SharePoint off; HR uploads resumes in the portal instead. Filled = HR can also drop resumes into the opening's SharePoint folder and click **Sync** (screening also syncs first), and resumes uploaded in the portal are copied to SharePoint.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HRM_MS_TENANT_ID` | – | Microsoft Entra ID (Azure AD) tenant ID |
+| `HRM_MS_CLIENT_ID` | – | App registration (client) ID. Needs the Graph **application** permission `Files.ReadWrite.All` with admin consent |
+| `HRM_MS_CLIENT_SECRET` | – | App client secret (store it in Secrets Manager in production) |
+| `HRM_MS_DRIVE_ID` | – | Drive ID of the company document library (`GET /sites/{site-id}/drives`) |
+| `HRM_MS_RESUME_FOLDER` | `HR Resumes` | Root folder. Each opening gets `<root>/<Opening title> (<key>)/` |
 
 ## People operations
 
@@ -48,6 +61,15 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_WORK_WEEK_DAYS` | `5` | `5` = Monday to Friday, `6` = Monday to Saturday (leave days, payroll working days, attendance) |
 | `HRM_OFFICE_START_TIME` | `09:30` | Late cutoff = this time plus the grace minutes |
 | `HRM_LATE_GRACE_MINUTES` | `15` | |
+| `HRM_CHECKIN_METHODS` | `face,biometric` | How employees check in; add `button` for the old one-click check-in. See [CHECK_IN.md](CHECK_IN.md) |
+| `HRM_CHECKIN_REQUIRE_LOCATION` | `true` | Location at the moment of check-in: GPS, or typed when GPS is not available |
+| `HRM_FACE_MATCH_THRESHOLD` | `0.40` | Face match strictness (cosine similarity) |
+| `HRM_FACE_LIVENESS` | `true` | Ask for a small head turn so a still photo is refused |
+| `HRM_FACE_ENROLL_APPROVAL` | `true` | HR approves new face set-ups |
+| `HRM_FACE_MODEL_DIR` | `data/models` | Face model files (Docker: `/opt/hrm/models`) |
+| `HRM_FACE_AUTO_DOWNLOAD` | on in development | Download the face models on first use |
+| `HRM_WEBAUTHN_RP_ID` | – | Domain for fingerprint check-in; empty = the domain of `HRM_PUBLIC_BASE_URL` |
+| `HRM_UNPLANNED_LEAVE_FROM` | – | A missed working day (no check-in, no approved leave) is **Unplanned Leave**: deducted from Casual Leave, then Earned Leave; with no balance left it is **LWP** and cut from salary. Counting starts when the employee's portal account was created, or from this date (`YYYY-MM-DD`) if later |
 
 ## Sign-in and sessions
 

@@ -105,7 +105,13 @@ def decide_test(percent: float) -> Decision:
     return _decide(percent, get_settings().test_pass_percent, INTERVIEW_PENDING, TEST_REJECTED)
 
 
-def decide_interview(score: float) -> Decision:
+def decide_interview(score: float, source: str | None = None) -> Decision:
+    """Portal applicants follow HRM_AUTO_SELECT. Resume-drive candidates (HR uploaded) who pass
+    always land in the Selected box with a congratulations email; HR then hands them to the
+    Operation Heads and runs onboarding separately."""
+    if source == "drive":
+        decision = _decide(score, get_settings().interview_pass_score, SELECTED, INTERVIEW_REJECTED)
+        return Decision(**{**decision.__dict__, "email_kind": "drive_selected"}) if decision.passed else decision
     pass_stage = SELECTED if get_settings().auto_select else INTERVIEW_PASSED
     return _decide(score, get_settings().interview_pass_score, pass_stage, INTERVIEW_REJECTED)
 
@@ -115,6 +121,8 @@ def thresholds() -> dict[str, float]:
     return {"ats": cfg.ats_pass_score, "test": cfg.test_pass_percent, "interview": cfg.interview_pass_score}
 
 
-def stage_view(stage: str) -> dict[str, object]:
+def stage_view(stage: str, source: str | None = None) -> dict[str, object]:
     meta = STAGES.get(stage, {"label": stage, "step": 0, "tone": "active", "final": False})
+    if source == "drive" and stage == SELECTED:
+        meta = {**meta, "label": "Selected – cleared all rounds"}
     return {"key": stage, **meta}

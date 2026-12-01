@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const H = window.HRM;
-  const { esc, api, toast, act, fmt, money, date, time, pill, table, bars, animateIn, formDialog, confirmDialog, options, openDrawer, closeDrawer, label } = H;
+  const { esc, api, toast, act, fmt, money, date, time, pill, table, bars, animateIn, formDialog, confirmDialog, options, openDrawer, closeDrawer, label, confetti } = H;
   let me = null;
   let content = null;
   const STAGE_COLUMNS = [
@@ -15,7 +15,7 @@
   ];
 
   async function boot() {
-      try { me = await api('/api/auth/me'); } catch (_) { window.location.href = '/login'; return; }
+    try { me = await api('/api/auth/me'); } catch (_) { window.location.href = '/login'; return; }
     let dash = null;
     try { dash = await api('/api/hr/dashboard'); } catch (_) { /* counts optional */ }
     const p = (dash && dash.pending) || {};
@@ -27,7 +27,7 @@
         { path: '/onboarding', label: 'Onboarding', icon: 'onboard', count: p.onboarding }] },
       { group: 'People', items: [
         { path: '/employees', label: 'Employees', icon: 'users' }, { path: '/leave', label: 'Leave', icon: 'calendar', count: p.leave_hr },
-        { path: '/attendance', label: 'Attendance', icon: 'clock' }, { path: '/payroll', label: 'Payroll', icon: 'wallet' },
+        { path: '/attendance', label: 'Attendance', icon: 'clock', count: p.face_approvals }, { path: '/payroll', label: 'Payroll', icon: 'wallet' },
         { path: '/requests', label: 'Service desk', icon: 'inbox', count: p.requests }, { path: '/policies', label: 'Policies', icon: 'book' }] },
       { group: 'Intelligence', items: [
         { path: '/talent', label: 'Talent & skills', icon: 'spark' }, { path: '/performance', label: 'Performance', icon: 'star', count: p.reviews_due }] },
@@ -38,7 +38,8 @@
     content = H.shell({ nav, me, subtitle: `${me.user_id} – ${me.role === 'hr_admin' ? 'HR administrator' : 'HR'}`, onNotifications: showNotifications });
     refreshBell();
     H.router([
-      { path: '/', view: dashboard }, { path: '/recruitment', view: recruitment }, { path: '/recruitment/:id', view: recruitment },
+      { path: '/', view: dashboard }, { path: '/recruitment', view: recruitment }, { path: '/recruitment/drive', view: resumeDrive },
+      { path: '/recruitment/drive/:role', view: resumeDrive }, { path: '/recruitment/:id', view: recruitment },
       { path: '/openings', view: openings }, { path: '/benchmark', view: benchmark }, { path: '/onboarding', view: onboarding },
       { path: '/employees', view: employees }, { path: '/employees/:id', view: employee }, { path: '/leave', view: leave },
       { path: '/attendance', view: attendance }, { path: '/payroll', view: payroll }, { path: '/requests', view: requests },
@@ -81,7 +82,7 @@
     view('Dashboard', '/', `
       <div class="kpis">
         <a class="kpi" href="#/employees"><b>${d.headcount.total}</b><span>Employees (${d.headcount.probation} on probation)</span></a>
-        <a class="kpi" href="#/attendance"><b>${(at.present || 0) + (at.late || 0)}</b><span>Checked in today (${at.late || 0} late, ${at.on_leave || 0} on leave)</span></a>
+        <a class="kpi" href="#/attendance"><b>${(at.present || 0) + (at.late || 0)}</b><span>Checked in today (${at.late || 0} late, ${at.planned_leave || at.on_leave || 0} on planned leave)</span></a>
         <a class="kpi ${d.pending.leave ? 'alert' : ''}" href="#/leave"><b>${d.pending.leave}</b><span>Leave requests pending (${d.pending.leave_hr} with HR)</span></a>
         <a class="kpi ${d.pending.requests ? 'alert' : ''}" href="#/requests"><b>${d.pending.requests}</b><span>Open HR requests</span></a>
         <a class="kpi ${d.pending.awaiting_decision ? 'alert' : ''}" href="#/recruitment"><b>${d.pending.awaiting_decision}</b><span>Candidates awaiting your decision</span></a>
@@ -97,7 +98,7 @@
       <div class="grid-3">
         <div class="panel"><h3>Headcount by department</h3><div style="margin-top:12px">${bars(d.headcount.by_department.map((x) => ({ label: x.department, value: x.count, max: Math.max(1, d.headcount.total), text: x.count })))}</div>
           <p class="faint" style="margin-top:12px">Joined in last 30 days: ${d.headcount.joined_30d}. Attrition (12 months): ${d.attrition_12m}%. On notice: ${d.headcount.notice}.</p></div>
-        <div class="panel"><h3>On leave today</h3>${d.on_leave_today.length ? `<ul class="notice-list">${d.on_leave_today.map((x) => `<li><b>${esc(x.full_name)}</b> <span class="faint">${esc(x.leave_name)} until ${date(x.end_date)}</span></li>`).join('')}</ul>` : '<div class="empty">Everyone is in.</div>'}</div>
+        <div class="panel"><h3>Planned leave today</h3>${d.on_leave_today.length ? `<ul class="notice-list">${d.on_leave_today.map((x) => `<li><b>${esc(x.full_name)}</b> <span class="faint">${esc(x.leave_name)} until ${date(x.end_date)}</span></li>`).join('')}</ul>` : '<div class="empty">Everyone is in.</div>'}</div>
         <div class="panel"><h3>Next 30 days</h3><ul class="notice-list">
           ${ev.probation_ends.map((x) => `<li>${pill('probation', 'Probation ends')} <a href="#/employees/${x.id}">${esc(x.employee)}</a> <span class="faint">${date(x.date)}</span></li>`).join('')}
           ${ev.birthdays.map((x) => `<li>${pill('info', 'Birthday')} ${esc(x.employee)} <span class="faint">${date(x.date)}</span></li>`).join('')}
@@ -126,7 +127,7 @@
       }).join('');
       document.querySelectorAll('.cand').forEach((b) => b.addEventListener('click', () => candidate(Number(b.dataset.id))));
     };
-    view('Hiring pipeline', '/recruitment', `
+    view('Hiring pipeline', '/recruitment', `${recruitTabs('board')}
       <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)}, mock test ${fmt(t.test)}%, interview ${fmt(t.interview)}. The agent screens, tests, interviews and emails candidates automatically.</p>
         <div class="toolbar"><select class="input" id="role-filter">${options(d.roles, pipelineRole, { valueKey: 'key', labelKey: 'title', blank: 'All roles' })}</select>
           <input class="input" type="search" id="cand-search" placeholder="Search candidates"></div></div>
@@ -135,6 +136,188 @@
     document.getElementById('cand-search').addEventListener('input', draw);
     document.getElementById('role-filter').addEventListener('change', (e) => { pipelineRole = e.target.value; recruitment(); });
     if (params.id) candidate(Number(params.id));
+  }
+
+  const recruitTabs = (active) => `<div class="tabs" role="tablist"><a role="tab" class="tab-link" href="#/recruitment" aria-selected="${active === 'board'}">Pipeline board</a>
+    <a role="tab" class="tab-link" href="#/recruitment/drive" aria-selected="${active === 'drive'}">Resume drive &amp; screening</a></div>`;
+
+  // ---------------------------------------------------------------- resume drive & bulk screening
+  let driveRole = sessionStorage.getItem('drive-role') || '';
+  let drivePoll = null;
+
+  async function resumeDrive(params = {}) {
+    clearTimeout(drivePoll);
+    if (params.role) driveRole = params.role;
+    loading('Hiring pipeline', '/recruitment');
+    const list = await api('/api/hr/recruitment/overview');
+    const openRoles = list.roles;
+    if (!openRoles.length) { view('Hiring pipeline', '/recruitment', `${recruitTabs('drive')}<div class="empty">Create a job opening first.</div>`); return; }
+    if (!openRoles.some((r) => r.key === driveRole)) driveRole = openRoles[0].key;
+    sessionStorage.setItem('drive-role', driveRole);
+    let d = await api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}`);
+    const t = d.thresholds;
+    const phase = (v, pass, name, unit, box) => pill(v === null || v === undefined ? (box === 'rejected' ? 'skipped' : 'wait') : scoreColour(v, pass), `${name} ${v === null || v === undefined ? '–' : `${fmt(v)}${unit}`}`);
+    const chips = (c, box) => `<div class="scores">${phase(c.ats_score, t.ats, 'Resume', '', box)}${phase(c.test_percent, t.test, 'Test', '%', box)}${phase(c.interview_score, t.interview, 'Interview', '', box)}</div>`;
+    const card = (c, box) => `<div class="drive-cand ${box}">
+        ${box === 'selected' ? `<label class="pick"><input type="checkbox" data-pick="${c.id}" ${c.ops_sent_at ? '' : 'checked'}><span class="sr-only">Choose</span></label>` : ''}
+        <button class="linkish drive-name" data-open="${c.id}"><b>${esc(c.full_name)}</b><span class="faint">${esc(c.email)}</span></button>
+        ${chips(c, box)}
+        <div class="faint small">${esc(c.stage.label)}</div>
+        ${box === 'rejected' ? `<div class="reject-why"><b>Rejected at: ${esc(c.rejected_at)}</b>${c.reason ? `<span>${esc(c.reason)}</span>` : ''}</div>` : ''}
+        ${box === 'selected' && c.ops_sent_at ? `<div class="faint small">Sent to Operation Heads ${date(c.ops_sent_at)}</div>` : ''}
+        ${box === 'selected' && c.onboarding ? `<div class="faint small">Onboarding: ${esc(c.onboarding.status_label)}</div>` : ''}
+      </div>`;
+    const fileStatus = { new: ['info', 'New'], queued: ['wait', 'Queued'], screening: ['wait', 'Screening…'], screened: ['ok', 'Screened'],
+      needs_email: ['no', 'Email missing'], duplicate: ['wait', 'Already applied'], failed: ['no', 'Could not read'] };
+    const render = () => {
+      const fresh = d.file_counts.new || 0;
+      view('Hiring pipeline', '/recruitment', `${recruitTabs('drive')}
+        <div class="spread"><p class="muted" style="margin:0">Upload resumes for an opening (or add them to its SharePoint folder), then <b>Initiate screening</b>. Candidates who pass the resume screen (${fmt(t.ats)}) get the mock test link by email; who pass the test (${fmt(t.test)}%) get the interview link; who pass the interview (${fmt(t.interview)}) land in <b>Selected</b>. Everyone else lands in <b>Rejected</b> and is emailed the reason.</p>
+          <div class="toolbar"><select class="input" id="drive-role">${options(openRoles, driveRole, { valueKey: 'key', labelKey: 'title' })}</select>
+          <button class="btn ghost small" id="drive-refresh">Refresh</button></div></div>
+        <div class="drive-boxes-head">
+          <div class="kpi"><b>${d.counts.in_progress}</b><span>In progress</span></div>
+          <div class="kpi ok"><b>${d.counts.selected}</b><span>Selected</span></div>
+          <div class="kpi no"><b>${d.counts.rejected}</b><span>Rejected</span></div></div>
+        <div class="panel stack">
+          <div class="spread"><div><h3 style="margin:0">Resume drive – ${esc(d.opening.title)}</h3>
+            <p class="faint" style="margin:.3rem 0 0">Put resumes for this opening in either place below. <b>Initiate screening</b> screens every new resume from both.</p></div>
+            <button class="btn mint" id="drive-screen" ${fresh ? '' : 'disabled'}>Initiate screening${fresh ? ` (${fresh})` : ''}</button></div>
+          <div class="source-grid">
+            <section class="source-card on">
+              <header><b>Portal resume folder</b>${pill('ok', 'Always available')}</header>
+              <p class="faint small" style="margin:0">Stored in: <b>${esc(d.portal_folder.location)}</b></p>
+              <p class="small" style="margin:0">${d.portal_folder.files} file(s) · ${d.portal_folder.bytes >= 1048576 ? `${(d.portal_folder.bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(d.portal_folder.bytes / 1024)} KB`}</p>
+              <div class="drop" id="drive-drop"><input type="file" id="drive-files" multiple accept=".pdf,.docx,.txt,.md" hidden>
+                <input type="file" id="drive-folder" webkitdirectory multiple hidden>
+                <b>Drop resumes or a whole folder here</b><div class="faint small">PDF, DOCX, TXT or MD – up to ${esc(String(d.max_upload_mb || 5))} MB each. The same file is never added twice.</div>
+                <div class="row" style="justify-content:center;margin-top:8px"><button type="button" class="btn small" id="pick-files">Choose files</button><button type="button" class="btn ghost small" id="pick-folder">Choose a folder</button></div>
+                <div class="faint small" id="drive-progress" aria-live="polite"></div></div>
+            </section>
+            <section class="source-card ${d.sharepoint.configured ? 'on' : 'off'}">
+              <header><b>Microsoft SharePoint folder</b>${d.sharepoint.configured ? pill('ok', 'Connected') : pill('skipped', 'Not connected')}</header>
+              ${d.sharepoint.configured ? `<p class="faint small" style="margin:0">Folder: <b>${esc(d.sharepoint.folder)}</b></p>
+                <p class="small" style="margin:0">Drop resumes into this folder in SharePoint, then sync. Resumes uploaded to the portal folder are also copied here.</p>
+                <div><button class="btn ghost" id="drive-sync">Sync from SharePoint</button></div>`
+                : '<p class="small" style="margin:0">Optional. When the company SharePoint is connected (HRM_MS_* settings), HR can also drop resumes into a SharePoint folder for this opening. Until then, use the portal resume folder.</p>'}
+            </section>
+          </div>
+          ${d.processing ? '<div class="stage-band active"><div><h3>Screening in progress</h3><p>Resumes are being read and scored. This page updates by itself.</p></div><span class="spinner"></span></div>' : ''}
+          ${d.files.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Resume</th><th>Candidate</th><th>Status</th><th></th></tr></thead><tbody>${d.files.map((f) => `<tr>
+            <td><a href="/api/hr/recruitment/drive/files/${f.id}/resume" target="_blank" rel="noopener">${esc(f.file_name)}</a><div class="faint small">${f.source === 'sharepoint' ? 'SharePoint' : 'Portal folder'} · ${Math.max(1, Math.round(f.size_bytes / 1024))} KB</div></td>
+            <td>${f.full_name ? `<b>${esc(f.full_name)}</b><br>` : ''}<span class="faint">${esc(f.email || '')}</span>${f.error ? `<div class="faint small">${esc(f.error)}</div>` : ''}</td>
+            <td>${pill(...(fileStatus[f.status] || ['wait', f.status]))}</td>
+            <td class="n">${f.status === 'needs_email' ? `<button class="btn small" data-email="${f.id}">Add email</button>` : ''}${['new', 'needs_email', 'failed', 'duplicate'].includes(f.status) ? `<button class="btn ghost small" data-remove="${f.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No resumes for this opening yet.</div>'}
+        </div>
+        <div class="drive-boxes">
+          <section class="drive-box"><header><span>In progress</span><b>${d.counts.in_progress}</b></header>${d.boxes.in_progress.map((c) => card(c, 'progress')).join('') || '<div class="empty">None</div>'}</section>
+          <section class="drive-box selected"><header><span>Selected</span><b>${d.counts.selected}</b></header>${d.boxes.selected.map((c) => card(c, 'selected')).join('') || '<div class="empty">None yet</div>'}
+            ${d.boxes.selected.length ? '<button class="btn" id="send-ops">Send to Operation Heads</button>' : ''}</section>
+          <section class="drive-box rejected"><header><span>Rejected</span><b>${d.counts.rejected}</b></header>${d.boxes.rejected.map((c) => card(c, 'rejected')).join('') || '<div class="empty">None</div>'}</section>
+        </div>`);
+      document.getElementById('drive-role').addEventListener('change', (e) => { window.location.hash = `#/recruitment/drive/${e.target.value}`; });
+      document.getElementById('drive-refresh').addEventListener('click', () => resumeDrive({ role: driveRole }));
+      const drop = document.getElementById('drive-drop');
+      const input = document.getElementById('drive-files');
+      const folderInput = document.getElementById('drive-folder');
+      const progress = document.getElementById('drive-progress');
+      const RESUME = /\.(pdf|docx|txt|md)$/i;
+      // Upload in small batches so a folder of hundreds of resumes goes through reliably.
+      const upload = async (list) => {
+        const all = [...list];
+        const files = all.filter((f) => RESUME.test(f.name));
+        const ignored = all.length - files.length;
+        if (!files.length) { toast(ignored ? 'No PDF, DOCX, TXT or MD resumes in what you chose.' : 'Nothing to upload.', 'error'); return; }
+        drop.classList.add('over');
+        let added = 0; let done = 0; const skipped = []; const errors = [];
+        try {
+          while (done < files.length) {
+            const batch = []; let size = 0;
+            while (done + batch.length < files.length && batch.length < 20 && size < 20 * 1048576) {
+              const f = files[done + batch.length]; batch.push(f); size += f.size;
+            }
+            progress.textContent = `Uploading ${Math.min(done + batch.length, files.length)} of ${files.length}…`;
+            const body = new FormData();
+            batch.forEach((f) => body.append('files', f, f.name));
+            const r = await api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}/upload`, { method: 'POST', body });
+            added += r.added; skipped.push(...(r.skipped || [])); errors.push(...r.errors);
+            d = r.drive; done += batch.length;
+          }
+        } catch (error) { errors.push(error.message); }
+        if (added) toast(`${added} resume(s) added to the portal folder.`, 'ok');
+        if (skipped.length) toast(`${skipped.length} file(s) were already in this opening's folder and were skipped.`, 'info');
+        if (ignored) toast(`${ignored} file(s) that are not resumes were ignored.`, 'info');
+        errors.slice(0, 5).forEach((e) => toast(e, 'error'));
+        if (errors.length > 5) toast(`${errors.length - 5} more file(s) could not be added.`, 'error');
+        render();
+      };
+      // Dropped folders: walk them and collect the files inside.
+      const dropped = async (dt) => {
+        const entries = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+        if (!entries.length) return [...dt.files];
+        const out = [];
+        const walk = async (entry) => {
+          if (entry.isFile) { out.push(await new Promise((ok, no) => entry.file(ok, no))); return; }
+          const reader = entry.createReader();
+          for (;;) {
+            const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+            if (!batch.length) break;
+            for (const child of batch) await walk(child); // eslint-disable-line no-await-in-loop
+          }
+        };
+        for (const entry of entries) await walk(entry); // eslint-disable-line no-await-in-loop
+        return out;
+      };
+      document.getElementById('pick-files').addEventListener('click', () => input.click());
+      document.getElementById('pick-folder').addEventListener('click', () => folderInput.click());
+      input.addEventListener('change', () => upload(input.files));
+      folderInput.addEventListener('change', () => upload(folderInput.files));
+      ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      drop.addEventListener('dragleave', (e) => { e.preventDefault(); drop.classList.remove('over'); });
+      drop.addEventListener('drop', async (e) => { e.preventDefault(); drop.classList.remove('over'); upload(await dropped(e.dataTransfer)); });
+      const sync = document.getElementById('drive-sync');
+      if (sync) sync.addEventListener('click', async () => {
+        const r = await act(sync, 'Syncing…', () => api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}/sync`, { method: 'POST' }));
+        if (r) { toast(`${r.imported} new resume(s) from SharePoint.`, 'ok'); d = r.drive; render(); }
+      });
+      document.getElementById('drive-screen').addEventListener('click', async (e) => {
+        const r = await act(e.currentTarget, 'Starting…', () => api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}/screen`, { method: 'POST' }));
+        if (r) { toast(`Screening ${r.queued} resume(s).`, 'ok'); d = r.drive; render(); poll(); }
+      });
+      content.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+        if (await act(b, 'Removing…', () => api(`/api/hr/recruitment/drive/files/${b.dataset.remove}`, { method: 'DELETE' }))) resumeDrive({ role: driveRole });
+      }));
+      content.querySelectorAll('[data-email]').forEach((b) => b.addEventListener('click', () => formDialog('Add the candidate email',
+        `<p class="muted">No email address was found in this resume. Add it and click Initiate screening again.</p>
+         <label class="field">Email<input class="input" name="email" type="email" required></label><label class="field">Full name (optional)<input class="input" name="full_name"></label>`,
+        'Save', async (data) => { await api(`/api/hr/recruitment/drive/files/${b.dataset.email}`, { method: 'PATCH', json: data }); resumeDrive({ role: driveRole }); return true; })));
+      content.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => candidate(Number(b.dataset.open))));
+      const send = document.getElementById('send-ops');
+      if (send) send.addEventListener('click', () => {
+        const ids = [...content.querySelectorAll('[data-pick]:checked')].map((x) => Number(x.dataset.pick));
+        if (!ids.length) { toast('Choose at least one selected candidate.', 'error'); return; }
+        const names = d.boxes.selected.filter((c) => ids.includes(c.id)).map((c) => esc(c.full_name)).join(', ');
+        formDialog('Send to Operation Heads', `<p class="muted">${ids.length} candidate(s): ${names}. They get a summary with every phase score and the resumes attached.</p>
+          <label class="field">Operation Head emails<input class="input" name="emails" required value="${esc(d.opening.ops_head_emails)}" placeholder="ops.head@kairoz.com, delivery.head@kairoz.com"><span class="hint">Separate several with commas. Remembered for this opening.</span></label>
+          <label class="field">Note (optional)<textarea class="input" name="note" rows="3"></textarea></label>`, 'Send', async (data) => {
+          const r = await api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}/send-to-operations`, { json: { ...data, application_ids: ids } });
+          toast(`Sent to ${r.recipients.join(', ')}.`, 'ok');
+          d = r.drive; render();
+          return true;
+        });
+      });
+    };
+    const poll = () => {
+      clearTimeout(drivePoll);
+      if (!d.processing) return;
+      drivePoll = setTimeout(async () => {
+        if (!window.location.hash.startsWith('#/recruitment/drive')) return;
+        try { d = await api(`/api/hr/recruitment/drive/${encodeURIComponent(driveRole)}`); render(); } catch (_) { /* next tick */ }
+        poll();
+      }, 2500);
+    };
+    render();
+    poll();
   }
 
   async function candidate(id) {
@@ -150,7 +333,8 @@
       <div class="drawer-body">
         ${app.stage.key === 'interview_passed' ? `<div class="stage-band action"><div><h3>Your decision</h3><p>This candidate cleared every round. Selecting sends the offer email with the prefilled onboarding form.</p></div>
           <div class="row"><button class="btn mint" id="select">Select</button><button class="btn ghost" id="reject">Not selected</button></div></div>` : ''}
-        ${app.stage.key === 'selected' ? `<div class="stage-band passed"><div><h3>Selected – onboarding form sent</h3><p>The employee account is created automatically when the candidate submits the form.</p></div><button class="btn ghost" id="reject">Withdraw selection</button></div>` : ''}
+        ${app.stage.key === 'selected' && app.source !== 'drive' ? `<div class="stage-band passed"><div><h3>Selected – onboarding form sent</h3><p>The employee account is created automatically when the candidate submits the form.</p></div><button class="btn ghost" id="reject">Withdraw selection</button></div>` : ''}
+        ${app.stage.key === 'selected' && app.source === 'drive' ? `<div class="stage-band passed"><div><h3>Selected – cleared all rounds</h3><p>Send them to the Operation Heads from the Resume drive, and add them to the onboarding list when ready.</p></div><button class="btn ghost" id="reject">Withdraw selection</button></div>` : ''}
         ${app.onboarding && app.onboarding.employee_code ? `<div class="stage-band passed"><div><h3>Hired as ${esc(app.onboarding.employee_code)}</h3><p>Joining ${date(app.onboarding.date_of_joining)}.</p></div></div>` : ''}
         <section><dl class="kv"><dt>Email</dt><dd>${esc(app.email)}</dd><dt>Phone</dt><dd>${esc(app.phone || '–')}</dd><dt>Experience</dt><dd>${fmt(app.experience_years)} years</dd>
           <dt>Applied</dt><dd>${date(app.created_at, true)}</dd><dt>Resume</dt><dd><a href="/api/hr/recruitment/applications/${app.id}/resume">${esc(app.resume_name)}</a></dd></dl></section>
@@ -241,16 +425,190 @@
     document.getElementById('bench-role').addEventListener('change', (e) => { benchRole = e.target.value; benchmark(); });
   }
 
+  // ---------------------------------------------------------------- onboarding
+  // Tab 1: HR's onboarding list (initiate → candidate portal → document checks → BGV → employee).
+  // Tab 2: the careers-portal onboarding forms (unchanged).
+  let onbTab = 'list';
+  const ONB_TONE = { listed: 'info', invited: 'wait', submitted: 'open', reupload: 'no', bgv: 'wait', bgv_cleared: 'ok', bgv_failed: 'no', hired: 'ok', withdrawn: 'cancelled' };
+  const ONB_STEP = { profile: 'Checking profile', documents: 'Uploading documents', kyc: 'Filling KYC form', done: 'Forms complete' };
+
   async function onboarding() {
     loading('Onboarding', '/onboarding');
-    const d = await api('/api/hr/recruitment/onboarding');
-    view('Onboarding', '/onboarding', `<p class="muted" style="margin:0">Selected candidates fill a form prefilled from their resume. When they submit, the employee record, account and salary structure are created and credentials are emailed.</p>
-      <div class="panel">${table([
-        { label: 'Candidate', render: (o) => `<b>${esc(o.full_name)}</b><div class="faint">${esc(o.email)}</div>` }, { label: 'Role', render: (o) => esc(o.role_title) },
-        { label: 'Status', render: (o) => pill(o.status === 'completed' ? 'completed' : 'pending', o.status === 'completed' ? 'Completed' : 'Waiting for candidate') },
-        { label: 'Employee ID', render: (o) => (o.employee_id ? `<a href="#/employees/${o.employee_id}">${esc(o.employee_code)}</a>` : '–') },
-        { label: 'Joining', render: (o) => date(o.date_of_joining) }, { label: 'Selected', render: (o) => date(o.created_at) },
-      ], d.onboarding, { empty: 'No selected candidates yet.' })}</div>`);
+    const tabs = () => `<div class="tabs" role="tablist"><button role="tab" data-otab="list" aria-selected="${onbTab === 'list'}">Onboarding list</button>
+      <button role="tab" data-otab="portal" aria-selected="${onbTab === 'portal'}">Careers-portal forms</button></div>`;
+    const bindTabs = () => content.querySelectorAll('[data-otab]').forEach((b) => b.addEventListener('click', () => { onbTab = b.dataset.otab; onboarding(); }));
+    if (onbTab === 'portal') {
+      const d = await api('/api/hr/recruitment/onboarding');
+      view('Onboarding', '/onboarding', `${tabs()}<p class="muted" style="margin:0">Candidates who applied in the careers portal and were selected fill a form prefilled from their resume. When they submit, the employee record, account and salary structure are created and credentials are emailed.</p>
+        <div class="panel">${table([
+          { label: 'Candidate', render: (o) => `<b>${esc(o.full_name)}</b><div class="faint">${esc(o.email)}</div>` }, { label: 'Role', render: (o) => esc(o.role_title) },
+          { label: 'Status', render: (o) => pill(o.status === 'completed' ? 'completed' : 'pending', o.status === 'completed' ? 'Completed' : 'Waiting for candidate') },
+          { label: 'Employee ID', render: (o) => (o.employee_id ? `<a href="#/employees/${o.employee_id}">${esc(o.employee_code)}</a>` : '–') },
+          { label: 'Joining', render: (o) => date(o.date_of_joining) }, { label: 'Selected', render: (o) => date(o.created_at) },
+        ], d.onboarding, { empty: 'No selected candidates yet.' })}</div>`);
+      bindTabs();
+      return;
+    }
+    let d = await api('/api/hr/onboarding');
+    const render = () => {
+      const n = (k) => d.counts[k] || 0;
+      const listed = d.cases.filter((c) => c.status === 'listed');
+      view('Onboarding', '/onboarding', `${tabs()}
+        <div class="spread"><p class="muted" style="margin:0">Build the list, then <b>Initiate onboarding</b>: each candidate gets a profile made from the resume and an onboarding login by email. They confirm the profile, upload documents and fill the KYC form. You verify the documents, send them for background verification and, once cleared, create the employee.</p>
+          <div class="row"><button class="btn ghost" id="onb-add-sel">Add from Selected${d.available.length ? ` (${d.available.length})` : ''}</button><button class="btn ghost" id="onb-add-man">Add manually</button>
+          <button class="btn mint" id="onb-init" disabled>Initiate onboarding</button></div></div>
+        <div class="kpis" style="margin:14px 0">
+          <div class="kpi"><b>${n('listed')}</b><span>Not started</span></div><div class="kpi"><b>${n('invited') + n('reupload')}</b><span>With candidate</span></div>
+          <div class="kpi"><b>${n('submitted')}</b><span>To verify</span></div><div class="kpi"><b>${n('bgv')}</b><span>In BGV</span></div>
+          <div class="kpi"><b>${n('bgv_cleared')}</b><span>Ready to create</span></div><div class="kpi"><b>${n('hired')}</b><span>Employees created</span></div></div>
+        <div class="panel">${table([
+          { label: '', render: (c) => (c.status === 'listed' ? `<input type="checkbox" data-onb-pick="${c.id}" aria-label="Choose ${esc(c.full_name)}" checked>` : '') },
+          { label: 'Candidate', render: (c) => `<b>${esc(c.full_name)}</b><div class="faint">${esc(c.email)}</div>` },
+          { label: 'Role', render: (c) => esc(c.role_title) },
+          { label: 'Status', render: (c) => pill(ONB_TONE[c.status] || 'info', c.status_label) },
+          { label: 'Progress', render: (c) => (c.status === 'listed' ? '<span class="faint">–</span>' : `${c.step ? `${esc(ONB_STEP[c.step] || '')}<br>` : ''}<span class="faint">Documents ${c.documents_uploaded}/${c.documents_required}${c.documents_verified ? ` · verified ${c.documents_verified}` : ''}</span>`) },
+          { label: 'Login', render: (c) => (c.employee_code ? `<b>${esc(c.employee_code)}</b>` : `<span class="mono">${esc(c.login_id || '–')}</span>`) },
+          { label: 'Updated', render: (c) => date(c.updated_at) },
+        ], d.cases, { empty: 'No one on the onboarding list yet. Add candidates from the Selected box or manually.', onClick: (c) => onboardingCase(c.id, reload), id: 'onb-table' })}</div>`);
+      bindTabs();
+      const init = document.getElementById('onb-init');
+      const picks = () => [...content.querySelectorAll('[data-onb-pick]:checked')].map((x) => Number(x.dataset.onbPick));
+      const sync = () => { const k = picks().length; init.disabled = !k; init.textContent = k ? `Initiate onboarding (${k})` : 'Initiate onboarding'; };
+      content.querySelectorAll('[data-onb-pick]').forEach((x) => x.addEventListener('change', sync));
+      sync();
+      init.addEventListener('click', async () => {
+        const ids = picks();
+        if (!(await confirmDialog('Initiate onboarding', `Create the profiles from the resumes and email the onboarding login to ${ids.length} candidate(s)?`, 'Initiate'))) return;
+        const r = await act(init, 'Starting…', () => api('/api/hr/onboarding/initiate', { json: { case_ids: ids } }));
+        if (r) { toast(`Onboarding started for ${r.started} candidate(s). Logins emailed.`, 'ok'); d = r.onboarding; render(); }
+      });
+      document.getElementById('onb-add-sel').addEventListener('click', () => {
+        if (!d.available.length) { toast('Everyone in the Selected box is already on the list.', 'info'); return; }
+        formDialog('Add from Selected', `<p class="muted">Candidates who cleared every round and are not on the list yet.</p>
+          <div class="stack">${d.available.map((a) => `<label class="check"><input type="checkbox" name="app_${a.id}" checked>
+            <span><b>${esc(a.full_name)}</b> – ${esc(a.role_title)}<br><span class="faint">${esc(a.email)} · ${a.source === 'drive' ? 'Resume drive' : 'Careers portal'} · Resume ${fmt(a.ats_score)} · Test ${fmt(a.test_percent)}% · Interview ${fmt(a.interview_score)}${a.careers_form ? ' · careers form not submitted' : ''}</span></span></label>`).join('')}</div>`,
+        'Add to list', async (data) => {
+          const ids = Object.entries(data).filter(([k, v]) => k.startsWith('app_') && v).map(([k]) => Number(k.slice(4)));
+          if (!ids.length) throw new Error('Choose at least one candidate.');
+          const r = await api('/api/hr/onboarding/from-applications', { json: { application_ids: ids } });
+          toast(`${r.added} added to the onboarding list.`, 'ok');
+          r.skipped.forEach((x) => toast(x, 'info'));
+          d = r.onboarding; render();
+          return true;
+        }, { wide: true });
+      });
+      document.getElementById('onb-add-man').addEventListener('click', () => formDialog('Add a candidate manually', `
+        <div class="two"><label class="field">Full name<input class="input" name="full_name" required></label><label class="field">Email<input class="input" name="email" type="email" required></label></div>
+        <label class="field">Job opening<select class="input" name="role_key" required>${options(d.roles, '', { valueKey: 'key', labelKey: 'title', blank: 'Choose' })}</select></label>
+        <label class="field">Resume (PDF, DOCX, TXT – used to prefill the profile)<input class="input" type="file" name="resume" accept=".pdf,.docx,.txt,.md"></label>`,
+      'Add', async (data, form) => {
+        const body = new FormData(form);
+        const file = form.querySelector('[name=resume]').files[0];
+        if (!file) body.delete('resume');
+        const r = await api('/api/hr/onboarding/manual', { method: 'POST', body });
+        toast(`${r.case.full_name} added to the onboarding list.`, 'ok');
+        d = r.onboarding; render();
+        return true;
+      }));
+    };
+    const reload = async () => { d = await api('/api/hr/onboarding'); render(); };
+    render();
+  }
+
+  async function onboardingCase(id, refresh) {
+    let c;
+    try { c = await api(`/api/hr/onboarding/${id}`); } catch (error) { toast(error.message, 'error'); return; }
+    const post = (path, json) => api(`/api/hr/onboarding/${id}${path}`, json === undefined ? { method: 'POST' } : { json });
+    const again = async (fresh) => { if (refresh) refresh(); if (fresh && fresh.id) { c = fresh; draw(); } else onboardingCase(id, refresh); };
+    const o = c.offer || {};
+    const offerFields = () => `<div class="two"><label class="field">Designation<input class="input" name="designation" value="${esc(o.designation || '')}" required></label>
+        <label class="field">Department<input class="input" name="department" value="${esc(o.department || '')}"></label></div>
+      <div class="three"><label class="field">Work location<input class="input" name="work_location" value="${esc(o.work_location || '')}"></label>
+        <label class="field">Employment type<select class="input" name="employment_type">${options(['Full-time', 'Part-time', 'Contract', 'Internship'], o.employment_type || 'Full-time')}</select></label>
+        <label class="field">Date of joining<input class="input" type="date" name="date_of_joining" value="${esc(o.date_of_joining || '')}" required></label></div>
+      <label class="field">Annual CTC (₹)<input class="input" type="number" min="0" step="1000" name="annual_ctc" value="${esc(o.annual_ctc || '')}" required></label>`;
+    const band = () => {
+      const s = c.status;
+      if (s === 'listed') return `<div class="stage-band action"><div><h3>Not started</h3><p>Initiating creates the profile from the resume and emails the onboarding user ID and password.</p></div>
+        <div class="row"><button class="btn mint" data-do="initiate">Initiate onboarding</button><button class="btn ghost" data-do="remove">Remove</button></div></div>`;
+      if (s === 'invited') return `<div class="stage-band active"><div><h3>With the candidate – ${esc(ONB_STEP[c.step] || '')}</h3><p>Onboarding user ID <b class="mono">${esc(c.login_id)}</b>. Invited ${date(c.invited_at)}.</p></div><button class="btn ghost" data-do="resend">Resend login</button></div>`;
+      if (s === 'reupload') return `<div class="stage-band rejected"><div><h3>Waiting for re-upload</h3><p>The candidate was emailed which document to upload again and why.</p></div><button class="btn ghost" data-do="resend">Resend login</button></div>`;
+      if (s === 'submitted' && !c.all_verified) return `<div class="stage-band action"><div><h3>Verify the documents</h3><p>Open each document below and verify it, or reject it with a reason (the candidate is asked to upload it again).</p></div></div>`;
+      if (s === 'submitted' || s === 'bgv_failed') return `<div class="stage-band action"><div><h3>${s === 'bgv_failed' ? 'Background verification failed' : 'Documents verified'}</h3><p>${s === 'bgv_failed' ? esc(c.bgv_note) : 'Send the profile for background verification.'}</p></div>
+        <div class="row"><button class="btn mint" data-do="bgv">Send for background verification</button></div></div>`;
+      if (s === 'bgv') return `<div class="stage-band active"><div><h3>Background verification in progress</h3><p>Sent ${date(c.bgv_sent_at)}${c.bgv_sent_to ? ` to ${esc(c.bgv_sent_to)}` : ' (checked by HR)'}. Record the result when it comes back.</p></div>
+        <div class="row"><button class="btn mint" data-do="cleared">Cleared</button><button class="btn ghost" data-do="failed">Failed</button></div></div>`;
+      if (s === 'bgv_cleared') return `<div class="stage-band passed"><div><h3>BGV cleared</h3><p>Create the employee: the record, the employee user ID and the salary structure are created, and the credentials are emailed.</p></div>
+        <button class="btn mint" data-do="create">Create employee</button></div>`;
+      if (s === 'hired') return `<div class="stage-band passed"><div><h3>Employee ${esc(c.employee_code)} created</h3><p>Credentials were emailed. Documents are in the employee's Documents.</p></div></div>`;
+      return '';
+    };
+    const docRow = (x) => {
+      const can = ['submitted', 'reupload', 'bgv'].includes(c.status) && x.status !== 'missing';
+      const tone = { verified: 'ok', uploaded: 'wait', rejected: 'no', missing: x.required ? 'no' : 'skipped' }[x.status];
+      const text = { verified: 'Verified', uploaded: 'To verify', rejected: 'Re-upload asked', missing: x.required ? 'Missing' : 'Not needed' }[x.status];
+      return `<div class="doc-check"><div><b>${esc(x.label)}</b> ${pill(tone, text)}<br>
+        ${x.file_name ? `<a href="/api/hr/onboarding/${c.id}/documents/${x.key}" target="_blank" rel="noopener">${esc(x.file_name)}</a> <span class="faint">${Math.max(1, Math.round(x.size_bytes / 1024))} KB</span>` : `<span class="faint">${x.formats.map((f) => f.toUpperCase()).join('/')} · up to ${x.max_kb >= 1024 ? `${x.max_kb / 1024} MB` : `${x.max_kb} KB`}</span>`}
+        ${x.status === 'rejected' && x.note ? `<div class="faint">Reason: ${esc(x.note)}</div>` : ''}</div>
+        <div class="row">${can && x.status !== 'verified' ? `<button class="btn small" data-verify="${x.key}">Verify</button>` : ''}${can && x.status !== 'rejected' ? `<button class="btn ghost small" data-reject="${x.key}">Reject</button>` : ''}</div></div>`;
+    };
+    const p = c.profile || {};
+    const k = c.kyc || {};
+    const kycRows = [['Date of birth', k.date_of_birth], ['Gender', k.gender], ['Blood group', k.blood_group], ['Marital status', k.marital_status],
+      ["Father's / guardian's name", k.father_name], ['Nationality', k.nationality], ['Current address', k.current_address], ['Permanent address', k.permanent_address],
+      ['PIN code', k.pin_code], ['Emergency contact', [k.emergency_contact_name, k.emergency_contact_relation, k.emergency_contact_phone].filter(Boolean).join(' · ')],
+      ['Aadhaar', k.aadhaar_masked], ['PAN', k.pan_number], ['Bank', [k.bank_name, k.bank_account_name, k.bank_account_number, k.bank_ifsc].filter(Boolean).join(' · ')],
+      ['Experience', k.total_experience_years ? `${k.total_experience_years} years` : ''], ['Last employer', [k.last_designation, k.last_employer].filter(Boolean).join(', ')],
+      ['Notice period', k.notice_period_days ? `${k.notice_period_days} days` : ''], ['UAN', k.uan_number], ['LinkedIn', k.linkedin]];
+    let drawer;
+    const draw = () => {
+      drawer = openDrawer(`<div class="drawer-head"><div><h2>${esc(c.full_name)}</h2><span class="faint">${esc(c.role_title)} – ${esc(c.status_label)}</span></div><button class="btn ghost small" data-close>Close</button></div>
+        <div class="drawer-body">${band()}
+          <section><div class="spread"><h3>Offer</h3>${['hired', 'withdrawn'].includes(c.status) ? '' : '<button class="btn ghost small" data-do="offer">Edit</button>'}</div>
+            <dl class="kv"><dt>Designation</dt><dd>${esc(o.designation || '–')}</dd><dt>Department</dt><dd>${esc(o.department || '–')}</dd><dt>Location</dt><dd>${esc(o.work_location || '–')}</dd>
+            <dt>Joining</dt><dd>${date(o.date_of_joining)}</dd><dt>Annual CTC</dt><dd>${o.annual_ctc ? money(o.annual_ctc) : '–'}</dd></dl></section>
+          <section><h3>Profile ${c.profile_confirmed_at ? pill('ok', 'Confirmed by candidate') : c.status === 'listed' ? '' : pill('wait', 'Not confirmed yet')}</h3>
+            ${c.status === 'listed' ? `<p class="faint">Created from the resume when you initiate onboarding.${c.resume_name ? ` Resume: ${esc(c.resume_name)}` : ''}</p>` : `
+            <dl class="kv"><dt>Name</dt><dd>${esc(p.first_name || '')}</dd><dt>Surname</dt><dd>${esc(p.last_name || '')}</dd><dt>Email</dt><dd>${esc(c.email)}</dd><dt>Phone</dt><dd>${esc(p.phone || '–')}</dd></dl>
+            <h4>Education</h4><ul>${(p.education || []).map((e) => `<li>${esc([e.degree, e.institution, e.year, e.score].filter(Boolean).join(' · '))}</li>`).join('') || '<li class="faint">–</li>'}</ul>
+            <h4>Skills</h4><div class="chips">${(p.skills || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('') || '<span class="faint">–</span>'}</div>
+            <h4>Experience</h4><ul>${(p.experience || []).map((e) => `<li>${esc([e.title, e.company, e.period].filter(Boolean).join(' · '))}</li>`).join('') || '<li class="faint">None</li>'}</ul>
+            <h4>Certifications</h4><ul>${(p.certifications || []).map((x) => `<li>${esc(x)}</li>`).join('') || '<li class="faint">None</li>'}</ul>`}</section>
+          ${c.status === 'listed' ? '' : `<section><div class="spread"><h3>Documents <span class="faint">${c.documents_verified}/${c.documents_required} verified</span></h3>
+            ${['submitted', 'reupload', 'bgv'].includes(c.status) && c.documents.some((x) => x.status === 'uploaded') ? '<button class="btn small" data-do="verify-all">Verify all uploaded</button>' : ''}</div>
+            ${c.documents.map(docRow).join('')}</section>
+          <section><h3>KYC ${c.kyc_submitted_at ? pill('ok', `Submitted ${date(c.kyc_submitted_at)}`) : pill('wait', 'Not submitted')}</h3>
+            ${c.kyc_submitted_at ? `<dl class="kv">${kycRows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b || '–')}</dd>`).join('')}</dl>` : ''}</section>`}
+          ${['hired', 'listed', 'withdrawn'].includes(c.status) ? '' : '<section><button class="btn ghost small" data-do="withdraw">Withdraw onboarding</button></section>'}
+        </div>`);
+      bind();
+    };
+    const bind = () => {
+      const on = (sel, fn) => drawer.querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b)));
+      on('[data-verify]', async (b) => { const r = await act(b, 'Verifying…', () => post(`/documents/${b.dataset.verify}/verify`)); if (r) again(r); });
+      on('[data-reject]', (b) => formDialog(`Reject: ${c.documents.find((x) => x.key === b.dataset.reject).label}`,
+        `<p class="muted">The candidate is emailed this reason and asked to upload the document again.</p><label class="field">Reason<textarea class="input" name="reason" rows="3" required placeholder="The photo is blurred. Upload a clear scan."></textarea></label>`,
+        'Reject and ask again', async (data) => { if (!data.reason) throw new Error('Write the reason.'); again(await post(`/documents/${b.dataset.reject}/reject`, data)); return true; }));
+      on('[data-do="verify-all"]', async (b) => { const r = await act(b, 'Verifying…', () => post('/documents/verify-all')); if (r) again(r); });
+      on('[data-do="initiate"]', async (b) => { const r = await act(b, 'Starting…', () => api('/api/hr/onboarding/initiate', { json: { case_ids: [c.id] } })); if (r) { toast(r.started ? 'Onboarding started. Login emailed.' : 'Could not start.', r.started ? 'ok' : 'error'); again(); } });
+      on('[data-do="resend"]', async (b) => { const r = await act(b, 'Sending…', () => post('/resend'), 'A new onboarding password was emailed.'); if (r) again(r); });
+      on('[data-do="remove"]', async () => { if (!(await confirmDialog('Remove from the list', `Remove ${c.full_name} from the onboarding list?`, 'Remove'))) return; await api(`/api/hr/onboarding/${c.id}`, { method: 'DELETE' }); closeDrawer(); if (refresh) refresh(); });
+      on('[data-do="withdraw"]', async () => { if (!(await confirmDialog('Withdraw onboarding', `Stop onboarding for ${c.full_name}? Their onboarding login stops working.`, 'Withdraw'))) return; await api(`/api/hr/onboarding/${c.id}`, { method: 'DELETE' }); toast('Onboarding withdrawn.', 'ok'); closeDrawer(); if (refresh) refresh(); });
+      on('[data-do="offer"]', () => formDialog('Offer details', offerFields(), 'Save', async (data) => { again(await api(`/api/hr/onboarding/${c.id}/offer`, { method: 'PATCH', json: { offer: data } })); return true; }, { wide: true }));
+      on('[data-do="bgv"]', () => formDialog('Send for background verification', `<p class="muted">Add the verification agency's email to send them the candidate's details with the documents attached. Leave it empty if HR does the checks.</p>
+        <label class="field">Agency email (optional)<input class="input" type="email" name="agency_email" placeholder="verify@agency.com"></label>
+        <label class="field">Note (optional)<textarea class="input" name="note" rows="2"></textarea></label>`, 'Send', async (data) => { again(await post('/bgv', data)); toast('Sent for background verification.', 'ok'); return true; }));
+      on('[data-do="cleared"]', async (b) => { const r = await act(b, 'Saving…', () => post('/bgv-result', { result: 'cleared', note: '' }), 'Background verification cleared.'); if (r) again(r); });
+      on('[data-do="failed"]', () => formDialog('Background verification failed', '<label class="field">What was found<textarea class="input" name="note" rows="3" required></textarea></label>', 'Save',
+        async (data) => { if (!data.note) throw new Error('Add a short note.'); again(await post('/bgv-result', { result: 'failed', note: data.note })); return true; }));
+      on('[data-do="create"]', () => formDialog('Create employee', `<p class="muted">Check the offer. The employee user ID and a temporary password are emailed to ${esc(c.email)}.</p>${offerFields()}`, 'Create employee', async (data) => {
+        const r = await post('/create-employee', { offer: data });
+        confetti(); toast(`Employee ${r.employee_code} created. Credentials emailed.`, 'ok');
+        again(r);
+        return true;
+      }, { wide: true }));
+    };
+    draw();
   }
 
   // ---------------------------------------------------------------- employees
@@ -421,17 +779,81 @@
 
   // ---------------------------------------------------------------- attendance
   let attDay = '';
+  let attTab = 'day';
+  const CHECKIN_HOW = { face: 'Face', biometric: 'Fingerprint', web: 'One click', correction: 'Correction' };
   async function attendance() {
     loading('Attendance', '/attendance');
+    const setup = await api('/api/hr/checkin-setup');
+    const tabs = `<div class="tabs" role="tablist"><button role="tab" data-att-tab="day" aria-selected="${attTab === 'day'}">Day view</button>
+      <button role="tab" data-att-tab="setup" aria-selected="${attTab === 'setup'}">Check-in setup${setup.pending ? ` (${setup.pending} to approve)` : ''}</button></div>`;
+    const bindTabs = () => content.querySelectorAll('[data-att-tab]').forEach((b) => b.addEventListener('click', () => { attTab = b.dataset.attTab; attendance(); }));
+    if (attTab === 'setup') { checkinSetup(setup, tabs, bindTabs); return; }
     const d = await api(`/api/hr/attendance${attDay ? `?day=${attDay}` : ''}`);
     const c = d.counts;
-    view('Attendance', '/attendance', `<div class="spread"><div class="kpis" style="flex:1">${[['Present', c.present || 0], ['Late', c.late || 0], ['Half day', c.half_day || 0], ['On leave', c.on_leave || 0], ['Not marked', c.not_marked || 0]].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join('')}</div></div>
+    const where = (r) => {
+      if (r.latitude !== null && r.latitude !== undefined) {
+        const lat = Number(r.latitude).toFixed(5); const lon = Number(r.longitude).toFixed(5);
+        return `<a class="att-link" dir="ltr" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}">${lat}, ${lon}</a>${r.accuracy ? `<div class="faint small">± ${fmt(r.accuracy)} m</div>` : ''}${r.place ? `<div class="faint small" data-no-i18n>${esc(r.place)}</div>` : ''}`;
+      }
+      return r.place ? `<span data-no-i18n>${esc(r.place)}</span><div class="faint small">typed by employee</div>` : '<span class="faint">–</span>';
+    };
+    const how = (r) => (r.method ? `${esc(CHECKIN_HOW[r.method] || r.method)}${r.method === 'face' && r.face_score !== null && r.face_score !== undefined ? `<div class="faint small">match ${Math.round(r.face_score * 100)}%</div>` : ''}${r.device ? `<div class="faint small">${esc(r.device)}</div>` : ''}` : '<span class="faint">–</span>');
+    view('Attendance', '/attendance', `${tabs}<div class="spread"><div class="kpis" style="flex:1">${[['Present', c.present || 0], ['Late', c.late || 0], ['Half day', c.half_day || 0], ['Planned Leave', c.planned_leave || 0], ['Unplanned Leave', c.unplanned_leave || 0], ['LWP', c.lwp || 0], ['Not marked', c.not_marked || 0]].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join('')}</div></div>
       <div class="panel"><div class="spread"><h3>${date(d.date)}</h3><input class="input" type="date" id="att-day" value="${d.date}" style="width:auto"></div>${table([
         { label: 'Employee', render: (r) => `<b>${esc(r.full_name)}</b><div class="faint">${esc(r.employee_code)}</div>` }, { label: 'Department', render: (r) => esc(r.department) },
         { label: 'Status', render: (r) => pill(r.status === 'not_marked' ? 'absent' : r.status, label(r.status)) }, { label: 'Check-in', render: (r) => time(r.check_in) }, { label: 'Check-out', render: (r) => time(r.check_out) },
+        { label: 'How', render: how }, { label: 'Where (at check-in)', render: where },
+        { label: 'Photo', render: (r) => (r.has_photo ? `<a class="att-link" target="_blank" rel="noopener" href="/api/hr/attendance-photo/${r.attendance_id}"><img class="ci-photo" alt="Check-in photo of ${esc(r.full_name)}" src="/api/hr/attendance-photo/${r.attendance_id}"></a>` : '') },
       ], d.rows, { onClick: (r) => { window.location.hash = `#/employees/${r.id}`; } })}
-      <p class="faint" style="margin-top:10px">Corrections requested by employees appear in the service desk; approving one updates the record.</p></div>`);
+      <p class="faint" style="margin-top:10px">Location is recorded once, at the moment of check-in; nothing is tracked afterwards. Corrections requested by employees appear in the service desk; approving one updates the record.</p></div>`);
+    bindTabs();
+    content.querySelectorAll('.att-link').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
     document.getElementById('att-day').addEventListener('change', (e) => { attDay = e.target.value; attendance(); });
+  }
+
+  function checkinSetup(d, tabs, bindTabs) {
+    const faceTone = { approved: 'ok', pending: 'open', rejected: 'no', none: 'skipped' };
+    const faceText = { approved: 'Approved', pending: 'To approve', rejected: 'Not accepted', none: 'Not set up' };
+    const methods = d.methods.map((m) => CHECKIN_HOW[m === 'button' ? 'web' : m] || m).join(', ');
+    view('Attendance', '/attendance', `${tabs}
+      <div class="panel"><p class="muted" style="margin:0">Employees check in with: <b>${esc(methods)}</b>. The location is taken once, at the moment of check-in (GPS, or typed by the employee when GPS is not available).
+        ${d.approval ? 'New face set-ups wait for your approval.' : ''}</p>
+        ${d.face.available ? '' : `<div class="stage-band rejected" style="margin-top:10px"><div><h3>Face check-in is not ready on the server</h3><p>${esc(d.face.reason)}</p></div></div>`}</div>
+      <div class="panel">${table([
+        { label: 'Employee', render: (r) => `<b>${esc(r.full_name)}</b><div class="faint">${esc(r.employee_code)} · ${esc(r.department || '')}</div>` },
+        { label: 'Face', render: (r) => `${pill(faceTone[r.face] || 'info', faceText[r.face] || r.face)}${r.face_note ? `<div class="faint small">${esc(r.face_note)}</div>` : ''}` },
+        { label: 'Fingerprint devices', render: (r) => (r.devices.length ? r.devices.map((x) => `<div>${esc(x.label)} <span class="faint small">${x.last_used_at ? `used ${date(x.last_used_at)}` : `added ${date(x.created_at)}`}</span>
+          <button class="btn ghost small" data-device="${x.id}" data-name="${esc(r.full_name)}">Remove</button></div>`).join('') : '<span class="faint">None</span>') },
+        { label: '', render: (r) => `${r.face === 'pending' ? `<button class="btn small" data-review="${r.id}">Review photos</button>` : ''}${['approved', 'rejected'].includes(r.face) ? `<button class="btn ghost small" data-reset="${r.id}">Reset face</button>` : ''}` },
+      ], d.rows, { empty: 'No employees yet.' })}</div>`);
+    bindTabs();
+    const byId = (id) => d.rows.find((r) => r.id === Number(id));
+    content.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', () => {
+      const r = byId(b.dataset.review);
+      formDialog(`Face check-in – ${r.full_name}`, `<p class="muted">Approve if all three photos clearly show ${esc(r.full_name)} (compare with the joining photo in their documents if unsure).</p>
+        <div class="face-photos">${[0, 1, 2].map((i) => `<img alt="Photo ${i + 1}" src="/api/hr/checkin-setup/face/${r.id}/photo/${i}?t=${Date.now()}">`).join('')}</div>
+        <label class="field">If not accepted, tell the employee why<input class="input" name="note" placeholder="e.g. The photos are too dark"></label>
+        <label class="check"><input type="checkbox" name="reject"> Do not accept these photos</label>`, 'Save', async (data) => {
+        if (data.reject && !data.note) throw new Error('Write the reason for the employee.');
+        d = await api(`/api/hr/checkin-setup/face/${r.id}/review`, { json: { approve: !data.reject, note: data.note || '' } });
+        toast(data.reject ? 'The employee will be asked to set it up again.' : 'Face check-in approved.', 'ok');
+        attendance();
+        return true;
+      }, { wide: true });
+    }));
+    content.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+      const r = byId(b.dataset.reset);
+      if (!(await confirmDialog('Reset face check-in', `Delete ${r.full_name}'s face photos? They will set it up again.`, 'Reset'))) return;
+      await api(`/api/hr/checkin-setup/face/${r.id}`, { method: 'DELETE' });
+      toast('Face check-in reset.', 'ok');
+      attendance();
+    }));
+    content.querySelectorAll('[data-device]').forEach((b) => b.addEventListener('click', async () => {
+      if (!(await confirmDialog('Remove device', `Remove this fingerprint device for ${b.dataset.name}? It can no longer be used to check in.`, 'Remove'))) return;
+      await api(`/api/hr/checkin-setup/device/${b.dataset.device}`, { method: 'DELETE' });
+      toast('Device removed.', 'ok');
+      attendance();
+    }));
   }
 
   // ---------------------------------------------------------------- payroll
@@ -487,7 +909,7 @@
     view(r.ref, '/requests', `<div class="grid-2"><div class="panel stack"><div class="spread"><div><h2>${esc(r.subject)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(r.kind_label)} from <a href="#/employees/${r.employee_id}">${esc(r.employee_name)}</a> (${esc(r.employee_code)}) – ${date(r.created_at, true)}</p></div>${pill(r.status)}</div>
         ${r.description ? `<p style="white-space:pre-wrap">${esc(r.description)}</p>` : ''}
         <dl class="kv">${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
-          ${Object.entries(r.payload || {}).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join('')}${r.attachment_key ? `<dt>Attachment</dt><dd><a href="/api/hr/requests/${r.id}/attachment" target="_blank" rel="noopener">Open attachment</a></dd>` : ''}
+          ${Object.entries(r.payload || {}).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join('')}${r.attachment_key ? `<dt>${r.kind === 'reimbursement' ? 'Bill' : 'Attachment'}</dt><dd><a href="/api/hr/requests/${r.id}/attachment" target="_blank" rel="noopener">${r.kind === 'reimbursement' ? 'Open bill (PDF)' : 'Open attachment'}</a></dd>` : (r.kind === 'reimbursement' ? '<dt>Bill</dt><dd><span class="pill no">No bill attached</span></dd>' : '')}
           ${r.resolution ? `<dt>Resolution</dt><dd>${esc(r.resolution)}</dd>` : ''}${r.handled_by ? `<dt>Handled by</dt><dd>${esc(r.handled_by)}</dd>` : ''}</dl>
         ${open ? `<form class="stack" id="resolve-form"><label class="field">Response to the employee<textarea class="input" name="resolution" rows="3"></textarea></label>
           <div class="row"><button class="btn mint" data-status="approved">${esc(approveLabel)}</button>${r.status === 'open' ? '<button class="btn ghost" data-status="in_progress">Mark in progress</button>' : ''}${r.kind !== 'ticket' ? '<button class="btn ghost" data-status="rejected">Reject</button>' : ''}</div></form>` : ''}

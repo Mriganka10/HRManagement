@@ -82,8 +82,20 @@ def entitlement(employee: dict, leave_type: dict, year: int) -> float:
 
 
 def balances(employee: dict, year: int | None = None) -> list[dict]:
+    """Leave balances after recording any missed working days (Unplanned Leave) first."""
+    from .attendance import settle_unplanned
+
+    settle_unplanned(employee)
+    return balances_raw(employee, year)
+
+
+def balances_raw(employee: dict, year: int | None = None) -> list[dict]:
+    """Balances from approved/pending leave and recorded unplanned days (no settling)."""
     year = year or date.today().year
     start, end = _year_bounds(year)
+    unplanned = {row["leave_type_id"]: float(row["total"]) for row in db.fetch_all(
+        "SELECT leave_type_id, COALESCE(SUM(days), 0) AS total FROM unplanned_leave WHERE employee_id = ? AND leave_type_id IS NOT NULL "
+        "AND work_date BETWEEN ? AND ? GROUP BY leave_type_id", (employee["id"], start, end))}
     out = []
     for leave_type in leave_types():
         rows = db.fetch_all(
@@ -93,11 +105,13 @@ def balances(employee: dict, year: int | None = None) -> list[dict]:
         )
         used = {row["status"]: float(row["total"]) for row in rows}
         entitled = entitlement(employee, leave_type, year)
+        unplanned_days = unplanned.get(leave_type["id"], 0.0)
+        approved = used.get("approved", 0.0) + unplanned_days
         out.append({
             "leave_type_id": leave_type["id"], "code": leave_type["code"], "name": leave_type["name"],
-            "paid": bool(leave_type["paid"]), "entitled": entitled, "used": used.get("approved", 0.0),
+            "paid": bool(leave_type["paid"]), "entitled": entitled, "used": approved, "unplanned": unplanned_days,
             "pending": used.get("pending", 0.0),
-            "available": round(entitled - used.get("approved", 0.0) - used.get("pending", 0.0), 1),
+            "available": round(entitled - approved - used.get("pending", 0.0), 1),
             "description": leave_type["description"],
         })
     return out
@@ -224,6 +238,9 @@ def decide(request_id: int, *, approve: bool, actor: dict, note: str = "") -> di
                                                     "decision_note": note.strip()[:500]}, where="status = 'pending'"):
         raise ServiceError("This request was already decided.", 409)
     if approve:
+        from .attendance import release_unplanned
+
+        release_unplanned(request["employee_id"], request["start_date"], request["end_date"])  # leave covers those days now
         _mark_attendance_on_leave(request)
     employee = db.fetch_one("SELECT * FROM employees WHERE id = ?", (request["employee_id"],))
     dates = request["start_date"] if request["start_date"] == request["end_date"] else f"{request['start_date']} to {request['end_date']}"

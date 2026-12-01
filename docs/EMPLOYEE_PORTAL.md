@@ -4,12 +4,12 @@ Employees sign in with their **user ID (`KZE####`) and password**. HR staff who 
 
 | Section | What employees can do |
 |---|---|
-| **Home** | Check in and out with a live clock, see leave balances, this month's attendance, requests waiting on others, latest payslip, holidays, probation end date, and team approvals (managers) |
+| **Home** | Check in with the **camera (face)** or **fingerprint** – the location is taken once, at that moment, or typed when the device cannot give it (see [CHECK_IN.md](CHECK_IN.md)) – and check out, with a live clock; see leave balances, this month's attendance, requests waiting on others, latest payslip, holidays, probation end date, and team approvals (managers) |
 | **HR assistant** | Ask in plain language; the assistant acts on their behalf after they confirm (below) |
 | **Leave** | Balances per type; apply with a **live eligibility check** (working days, notice, maximum days, probation, overlap, balance); history; cancel future leave |
-| **Attendance** | Monthly calendar (present, late, half day, on leave, absent, holiday) with check-in and check-out times; request a correction |
+| **Attendance** | Monthly calendar (present, late, half day, **Planned Leave**, **Unplanned Leave**, **LWP**, holiday) with check-in and check-out times; request a correction. A working day with no check-in and no approved leave becomes Unplanned Leave, deducted from Casual Leave, then Earned Leave; when both are empty it is LWP and cut from salary. A correction or leave approved for that day gives it back |
 | **Payslips** | Salary structure, monthly payslips with each deduction explained in plain language, printable payslip (Save as PDF) |
-| **HR requests** | Raise tickets, reimbursement claims (with receipt upload), document requests, attendance corrections and resignations; talk to HR on each request; track status |
+| **HR requests** | Raise tickets, reimbursement claims (**the bill must be attached as a PDF** – no bill, no request), document requests, attendance corrections and resignations; talk to HR on each request; track status |
 | **Profile** | Employment details (ID, designation, department, manager, joining date, probation); edit phone, address, emergency contact, LinkedIn and **skills**; PAN and bank details masked until "Show full details" |
 | **Documents** | Employment, salary and address-proof certificates and experience letters issued by HR; printable |
 | **Growth** | Skill coverage for their role with missing skills and training suggestions, **internal job matches**, performance check-ins |

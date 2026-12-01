@@ -14,6 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
 RUN useradd --create-home --uid 10001 app
 COPY --from=build /wheels /wheels
 RUN pip install --no-index --find-links=/wheels hr-management[aws,postgres] && rm -rf /wheels
+# Face check-in models (~39 MB, SHA-256 checked) baked into the image, so tasks never download at run time.
+ENV HRM_FACE_MODEL_DIR=/opt/hrm/models HRM_FACE_AUTO_DOWNLOAD=false
+RUN HRM_DATA_DIR=/tmp/build-data python -m hr_management download-face-models && chmod -R a+rX /opt/hrm
 USER app
 WORKDIR /home/app
 EXPOSE 8000

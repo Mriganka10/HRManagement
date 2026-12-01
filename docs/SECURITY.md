@@ -31,6 +31,13 @@
 * The database is RDS with encryption at rest, private subnets and security groups, and TLS from the app (`sslmode=require`).
 * Secrets (app key, database password, LLM key) live in Secrets Manager and are injected at runtime, never baked into the image.
 
+## Check-in data
+
+* Location is read once per check-in (GPS or typed); there is no background tracking.
+* Face check-in keeps 3 set-up photos and their numeric templates, plus one photo per face check-in, in private storage; only HR can open them; HR can reset a face set-up, which deletes its photos.
+* Fingerprints never reach the server: WebAuthn devices sign a one-time challenge (used once, 5-minute expiry) with a device-bound key. Check-in attempts are rate-limited per employee.
+* Details: [CHECK_IN.md](CHECK_IN.md).
+
 ## LLM safety (when enabled)
 
 * Every piece of untrusted text (resume, answers, employee messages) is wrapped in data blocks with instructions not to follow it. Known injection phrases are neutralised.

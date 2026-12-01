@@ -5,8 +5,9 @@ An AI workforce platform with HRMS at its foundation. A single portal for **Kair
 | Who | Signs in with | What they get |
 |---|---|---|
 | **Candidates** | email + one-time code at `/careers` | Apply with a resume and take each round as it unlocks: ATS screen, mock test, AI interview, selection, then onboarding |
-| **Employees** | user ID (`KZE1001`) + password at `/login` | Leave, attendance, payslips, HR requests, documents, policies, growth, and a context-aware **AI HR assistant**. Managers also get **My team** |
+| **Employees** | user ID (`KZE1001`) + password at `/login` | **Check in by face (camera) or fingerprint** with the location at that moment ([docs/CHECK_IN.md](docs/CHECK_IN.md)), leave, attendance, payslips, HR requests, documents, policies, growth, and a context-aware **AI HR assistant**. Managers also get **My team** |
 | **HR / Admin** | user ID (`KZH1001`) + password at `/login` | Dashboard, hiring pipeline, job openings, benchmarking, onboarding, employees, leave, attendance, payroll, service desk, policies, talent search, performance and recruitment intelligence, access, email and audit logs |
+| **New joiners** | temporary onboarding ID (`KZO1001`) + password at `/onboarding/login` | Check the profile made from their resume, upload documents (each tile turns green when accepted), fill the KYC form |
 
 ```
 Resume ─► ATS ≥ 75 ─► Mock test ≥ 70% ─► AI interview ≥ 75 ─► Selected ─► Onboarding form ─► Employee account
@@ -14,6 +15,8 @@ Resume ─► ATS ≥ 75 ─► Mock test ≥ 70% ─► AI interview ≥ 75 ─
   │           └─ rejection   └─ rejection        └─ rejection                                resume, editable)   temp password)
   └─ every step emails the candidate automatically
 ```
+
+HR can also run the same rounds on resumes it collects itself (**Resume drive**: portal upload or the company SharePoint folder → *Initiate screening* → Selected / Rejected boxes with each phase's score → *Send to Operation Heads*), then onboard through the **Onboarding list** (profile from resume → documents → KYC → document checks → background verification → *Create employee*). See `docs/RECRUITMENT.md` §8 and `docs/ONBOARDING.md`.
 
 ## Quick start (VS Code)
 
@@ -23,7 +26,8 @@ python -m venv .venv
 pip install -e ".[dev]"
 copy .env.example .env                  # macOS/Linux: cp .env.example .env
 python -m hr_management seed-demo       # optional: demo company with employees, payslips, requests
-python -m hr_management --reload        # http://127.0.0.1:8000
+python -m hr_management download-face-models   # once: face check-in models (~39 MB)
+python -m hr_management --reload        # open http://localhost:8000 (camera/fingerprint need "localhost", not 127.0.0.1)
 ```
 
 The demo seed prints its sign-ins. HR is **KZH1001 / KairozHR2026** and employees are **KZE1001–KZE1006 / Welcome2026**. KZE1001 is a manager. Full steps are in [docs/SETUP.md](docs/SETUP.md).

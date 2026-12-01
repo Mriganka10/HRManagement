@@ -145,6 +145,64 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
 
 
+# ---- one-click links in candidate emails ------------------------------------------------------
+
+def candidate_link_token(email: str, application_id: int, days: int | None = None) -> str:
+    """Signed, time-limited token that signs a candidate in (HR-uploaded candidates never chose a password)."""
+    ttl = (days or get_settings().candidate_link_days) * 86400
+    body = _b64(json.dumps({"k": "link", "sub": db.normalize_email(email), "app": int(application_id),
+                            "exp": int(time.time()) + ttl}, separators=(",", ":")).encode())
+    return f"{body}.{_sign(body)}"
+
+
+def candidate_link_path(email: str, application_id: int) -> str:
+    return f"/careers/continue?t={candidate_link_token(email, application_id)}"
+
+
+def read_candidate_link(token: str | None) -> dict[str, Any] | None:
+    if not token or "." not in token:
+        return None
+    body, signature = token.rsplit(".", 1)
+    if not hmac.compare_digest(signature, _sign(body)):
+        return None
+    try:
+        payload = json.loads(_unb64(body))
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if payload.get("k") != "link" or int(payload.get("exp", 0)) < int(time.time()):
+        return None
+    email = db.normalize_email(str(payload.get("sub") or ""))
+    return {"email": email, "application_id": int(payload.get("app") or 0)} if valid_email(email) else None
+
+
+# ---- onboarding portal (temporary KZO… logins) ---------------------------------------------
+# A separate cookie, so signing in to onboarding never signs anyone out of the HR/employee portal.
+ONBOARDING_COOKIE = "hrm_onboarding"
+
+
+def onboarding_session(case: dict) -> dict[str, Any]:
+    return {"k": "onb", "sub": int(case["id"]), "v": int(case.get("session_version") or 1)}
+
+
+def set_onboarding_cookie(response: Response, case: dict) -> None:
+    cfg = get_settings()
+    response.set_cookie(ONBOARDING_COOKIE, make_session(onboarding_session(case)), max_age=cfg.session_max_age_seconds,
+                        httponly=True, samesite="lax", secure=cfg.cookie_secure, path="/")
+
+
+def clear_onboarding_cookie(response: Response) -> None:
+    response.delete_cookie(ONBOARDING_COOKIE, path="/")
+
+
+def require_onboarding(hrm_onboarding: str | None = Cookie(default=None)) -> dict:
+    from .services import onboarding_cases
+
+    case = onboarding_cases.session_case(read_session(hrm_onboarding))
+    if not case:
+        raise HTTPException(status_code=401, detail="Please sign in to onboarding.")
+    return case
+
+
 def candidate_session(email: str) -> dict[str, Any]:
     return {"k": "candidate", "sub": db.normalize_email(email)}
 

@@ -109,6 +109,13 @@ def _unpaid_leave_days(employee_id: int, year: int, month: int) -> float:
         start = max(first, date.fromisoformat(row["start_date"]))
         end = min(last, date.fromisoformat(row["end_date"]))
         total += 0.5 if row["half_day"] else days_in_range(start, end)
+    # Missed working days with no Casual/Earned balance left (LWP).
+    from .attendance import settle_unplanned, unpaid_unplanned_days
+
+    employee = db.fetch_one("SELECT * FROM employees WHERE id = ?", (employee_id,))
+    if employee:
+        settle_unplanned(employee, until=last)
+    total += unpaid_unplanned_days(employee_id, first.isoformat(), last.isoformat())
     return total
 
 
@@ -176,7 +183,7 @@ def explain(payslip: dict) -> list[str]:
     """Plain-language explanation of each line, used by the portal and the AI assistant."""
     lines = [f"You were paid for {payslip['paid_days']:g} of {payslip['working_days']:g} working days."]
     if payslip["lop_days"]:
-        lines.append(f"{payslip['lop_days']:g} day(s) were loss of pay (approved unpaid leave or HR adjustment), "
+        lines.append(f"{payslip['lop_days']:g} day(s) were loss of pay (approved unpaid leave, unplanned leave with no balance left, or HR adjustment), "
                      "so every earning was reduced in proportion.")
     for name, amount in (payslip.get("deductions") or {}).items():
         if name.startswith("Provident"):
