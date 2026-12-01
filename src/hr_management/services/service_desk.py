@@ -3,7 +3,7 @@ exit requests — one queue with a reference number (REQ-2026-0001), comments an
 
 Kinds and what resolving them does:
 - ``ticket``                 general HR question/issue
-- ``reimbursement``          amount + optional receipt upload; approve/reject
+- ``reimbursement``          amount + the bill as a PDF (required: no bill, no request); approve/reject
 - ``document``               employment certificate / salary certificate → generated on resolve
 - ``attendance_correction``  date + times; approving writes the attendance record
 - ``exit``                   resignation with last working day; approving sets employee to notice
@@ -71,6 +71,12 @@ def create(employee: dict, *, kind: str, subject: str, description: str = "", ca
         subject = subject or "Resignation"
     if not subject:
         raise ServiceError("Add a short subject.")
+    if kind == "reimbursement":
+        # No bill, no request: the bill must be attached, as a PDF.
+        if not attachment or not attachment[1]:
+            raise ServiceError("Attach the bill as a PDF. Reimbursement requests need a bill.")
+        if not attachment[0].lower().endswith(".pdf") or not attachment[1].lstrip()[:5].startswith(b"%PDF"):
+            raise ServiceError("The bill must be a PDF file. Other formats are not accepted.")
     attachment_key = ""
     if attachment:
         name, data = attachment

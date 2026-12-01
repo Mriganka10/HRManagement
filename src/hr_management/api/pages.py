@@ -4,6 +4,7 @@
 /careers/login    candidate sign-in (email code)      /careers   candidate portal (apply, tests, onboarding)
 /login            employee & HR sign-in (user ID)      /password  set a new password (first sign-in)
 /hr               HR portal                            /me        employee portal
+/onboarding/login onboarding sign-in (temporary KZO… ID) /onboarding  onboarding portal (profile, documents, KYC)
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import __version__, auth, i18n, pipeline
+from .. import __version__, auth, db, i18n, pipeline
 from ..notifications import format_score
 from ..settings import get_settings
 
@@ -54,6 +55,33 @@ def careers(request: Request, session: dict | None = Depends(auth.optional_sessi
     if not auth.session_candidate(session):
         return _redirect("/careers/login")
     return _page("careers.html", request, session)
+
+
+@router.get("/careers/continue")
+def careers_continue(t: str = ""):
+    """One-click link from a candidate email: sign in and open the application."""
+    link = auth.read_candidate_link(t)
+    if not link or not db.application(link["application_id"], link["email"]):
+        return _redirect("/careers/login?expired=1")
+    db.ensure_user(link["email"])
+    db.touch_login(link["email"])
+    response = _redirect(f"/careers#app-{link['application_id']}")
+    auth.set_session_cookie(response, auth.candidate_session(link["email"]))
+    return response
+
+
+@router.get("/onboarding/login")
+def onboarding_login(request: Request, session: dict | None = Depends(auth.optional_session)):
+    return _page("onboarding_login.html", request, session)
+
+
+@router.get("/onboarding")
+def onboarding_portal(request: Request, session: dict | None = Depends(auth.optional_session)):
+    from ..services import onboarding_cases
+
+    if not onboarding_cases.session_case(auth.read_session(request.cookies.get(auth.ONBOARDING_COOKIE))):
+        return _redirect("/onboarding/login")
+    return _page("onboarding.html", request, session)
 
 
 @router.get("/login")

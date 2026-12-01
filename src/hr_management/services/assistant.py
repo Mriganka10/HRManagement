@@ -337,8 +337,8 @@ _REPLIES: dict[str, tuple[str, str]] = {
     "ticket": ("I'll raise this as an HR ticket. Check the details and confirm.", "سأفتح تذكرة لدى الموارد البشرية بهذا الطلب. راجع التفاصيل ثم أكّد."),
     "claim_amount": ("How much is the claim? For example “reimburse ₹1,200 for travel to the client office”.",
                      "ما قيمة المطالبة؟ مثلًا: «استرداد ₹1,200 لتكاليف السفر إلى مكتب العميل»."),
-    "claim": ("I'll submit a {category} reimbursement of {amount}. You can attach the receipt from My requests afterwards.",
-              "سأقدّم مطالبة استرداد ({category}) بمبلغ {amount}. يمكنك إرفاق الإيصال لاحقًا من «طلباتي»."),
+    "claim": ("I'll prepare a {category} reimbursement of {amount}. Every claim needs its bill attached as a PDF, so the claim form opens next: attach the bill and submit.",
+              "سأجهّز مطالبة استرداد ({category}) بمبلغ {amount}. كل مطالبة تحتاج إلى إرفاق الفاتورة بصيغة PDF، لذا سيُفتح نموذج المطالبة: أرفق الفاتورة ثم أرسلها."),
     "document": ("I'll request an {doc} from HR. It appears in My documents once HR approves.",
                  "سأطلب {doc} من الموارد البشرية. سيظهر في «مستنداتي» بعد موافقة الموارد البشرية."),
     "correction": ("I'll ask HR to correct your attendance on {date} to check-in {check_in}{check_out}. Confirm?",
@@ -353,8 +353,8 @@ _REPLIES: dict[str, tuple[str, str]] = {
     "no_department": ("no department yet", "لم يُحدَّد قسم بعد"),
     "holidays": ("Upcoming company holidays:", "العطل الرسمية القادمة للشركة:"),
     "no_holidays": ("No upcoming holidays are published yet.", "لم تُنشر أي عطل قادمة بعد."),
-    "attendance": ("This month so far: {present} present, {late} late, {half} half day(s), {leave} on leave, {absent} absent.",
-                   "هذا الشهر حتى الآن: {present} حضور، {late} تأخير، {half} نصف يوم، {leave} إجازة، {absent} غياب."),
+    "attendance": ("This month so far: {present} present, {late} late, {half} half day(s), {leave} planned leave, {unplanned} unplanned leave, {lwp} LWP.",
+                   "هذا الشهر حتى الآن: {present} حضور، {late} تأخير، {half} نصف يوم، {leave} إجازة مخططة، {unplanned} إجازة غير مخططة، {lwp} بدون راتب."),
     "resign": ("I'm sorry to hear that. Your notice period is {notice} days, so your proposed last working day would be {last}. "
                "If you confirm, I'll submit your resignation to HR. You can also talk to HR first.",
                "يؤسفني سماع ذلك. فترة إشعارك {notice} يومًا، لذا سيكون آخر يوم عمل مقترح هو {last}. "
@@ -366,7 +366,7 @@ _REPLIES: dict[str, tuple[str, str]] = {
     "done_leave": ("Done — your {name} request for {dates} has been sent to {approver}. I'll notify you when it's decided.",
                    "تم — أُرسل طلب {name} في {dates} إلى {approver}. سأبلغك عند البت فيه."),
     "btn_apply": ("Apply {name}", "تقديم {name}"), "btn_ask_hr": ("Ask HR", "اسأل الموارد البشرية"),
-    "btn_ticket": ("Raise ticket", "فتح تذكرة"), "btn_claim": ("Submit claim", "تقديم المطالبة"),
+    "btn_ticket": ("Raise ticket", "فتح تذكرة"), "btn_claim": ("Attach bill and submit", "إرفاق الفاتورة والإرسال"),
     "btn_document": ("Request {doc}", "طلب {doc}"), "btn_correction": ("Request correction", "طلب التصحيح"),
     "btn_resign": ("Submit resignation", "تقديم الاستقالة"),
     "done_request": ("Done — {ref} ({kind}) has been sent to HR. Track it under My requests.",
@@ -485,7 +485,8 @@ def respond(employee: dict, message: str, history: list[dict] | None = None, lan
             out["reply"] = _say(lang, "claim_amount")
         else:
             out["reply"] = _say(lang, "claim", category=_name(lang, args.get("category") or "Other"), amount=payroll.inr(float(amount)))
-            out["action"] = {"tool": "reimbursement", "label": _say(lang, "btn_claim"), "args": {
+            # Opens the claim form (prefilled) so the PDF bill can be attached; nothing is submitted without it.
+            out["action"] = {"tool": "reimbursement", "form": "reimbursement", "label": _say(lang, "btn_claim"), "args": {
                 "category": args.get("category") or "Other", "amount": float(amount), "description": args.get("description") or message}}
     elif tool == "request_document":
         doc = args.get("document_type") or "Employment certificate"
@@ -521,7 +522,7 @@ def respond(employee: dict, message: str, history: list[dict] | None = None, lan
         today = attendance.now_local().date()
         view = attendance.month_view(emp, today.year, today.month)
         s = view["summary"]
-        out["reply"] = _say(lang, "attendance", present=s["present"], late=s["late"], half=s["half_day"], leave=s["on_leave"], absent=s["absent"])
+        out["reply"] = _say(lang, "attendance", present=s["present"], late=s["late"], half=s["half_day"], leave=s["planned_leave"], unplanned=s["unplanned_leave"], lwp=s["lwp"])
         out["suggestions"] = ["I forgot to check in yesterday", "What are the office hours?"]
     elif tool == "resign":
         notice = 15 if emp["status"] == "probation" else 60
@@ -548,6 +549,8 @@ def execute(employee: dict, action: dict, lang: str = "en") -> dict:
         approver = request.get("approver_name") or _name(lang, "HR")
         return {"reply": _say(lang, "done_leave", name=_name(lang, request["leave_name"]),
                               dates=_fmt_dates(request["start_date"], request["end_date"], lang), approver=approver)}
+    if tool == "reimbursement":  # claims are submitted from the form, with the PDF bill
+        raise ServiceError("Attach the bill as a PDF. Reimbursement requests need a bill.")
     kind_map = {"raise_ticket": "ticket", "reimbursement": "reimbursement", "request_document": "document",
                 "attendance_correction": "attendance_correction", "resign": "exit"}
     payload = {}

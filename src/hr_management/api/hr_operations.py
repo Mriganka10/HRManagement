@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
 from .. import auth, db, storage
-from ..services import ServiceError, attendance, documents, leave, payroll, policies, service_desk
+from ..services import ServiceError, attendance, biometric, checkin, documents, face, leave, payroll, policies, service_desk
 
 router = APIRouter(prefix="/api/hr", tags=["hr-operations"])
 
@@ -78,6 +78,44 @@ def delete_holiday(holiday_id: int, account: dict = Depends(auth.require_hr)) ->
 @router.get("/attendance")
 def attendance_day(day: str = "", account: dict = Depends(auth.require_hr)) -> dict:
     return attendance.day_overview(day or None)
+
+
+# ---- check-in setup (face enrolments, fingerprint devices) and check-in photos ------------------
+
+@router.get("/checkin-setup")
+def checkin_setup(account: dict = Depends(auth.require_hr)) -> dict:
+    return checkin.setup_overview()
+
+
+@router.post("/checkin-setup/face/{employee_id}/review")
+def face_review(employee_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    face.review(employee_id, approve=bool(payload.get("approve")), note=str(payload.get("note") or ""), actor=account["user_id"])
+    return checkin.setup_overview()
+
+
+@router.delete("/checkin-setup/face/{employee_id}")
+def face_reset(employee_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    face.reset(employee_id, actor=account["user_id"])
+    return checkin.setup_overview()
+
+
+@router.get("/checkin-setup/face/{employee_id}/photo/{index}")
+def face_photo(employee_id: int, index: int, account: dict = Depends(auth.require_hr)) -> Response:
+    return Response(face.enrol_photo(employee_id, index), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/checkin-setup/device/{device_id}")
+def device_remove(device_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    row = db.fetch_one("SELECT account_id FROM webauthn_credentials WHERE id = ?", (device_id,))
+    if not row:
+        raise ServiceError("Device not found.", 404)
+    biometric.remove(row["account_id"], device_id, actor=account["user_id"])
+    return checkin.setup_overview()
+
+
+@router.get("/attendance-photo/{attendance_id}")
+def attendance_photo(attendance_id: int, account: dict = Depends(auth.require_hr)) -> Response:
+    return Response(checkin.selfie(attendance_id), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/attendance/{employee_id}")

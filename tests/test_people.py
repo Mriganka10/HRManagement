@@ -199,3 +199,63 @@ def test_short_email_name_does_not_block_passwords(app, hr_client):
 
     r = hr_client.post("/api/auth/change-password", json={"current_password": HR_PASSWORD, "new_password": "Threshold2026"})
     assert r.status_code == 200, r.text
+
+
+def test_unplanned_leave_uses_casual_then_earned_then_lwp(app, hr_client):
+    from hr_management.services import attendance, leave
+
+    emp = _employee(hr_client, "Uma U", "uma@kairoz.test", annual_ctc=600000)
+    last = date.today().replace(day=1) - timedelta(days=1)
+    first = last.replace(day=1)
+    # Missed check-ins only count from the day the portal account existed.
+    db.update("accounts", emp["account_id"], {"created_at": f"{first.isoformat()}T00:00:00+00:00"})
+    holidays = leave.holiday_set(first, last)
+    weekdays = [first + timedelta(days=i) for i in range((last - first).days + 1)
+                if (first + timedelta(days=i)).weekday() < 5 and (first + timedelta(days=i)).isoformat() not in holidays]
+    missed = {weekdays[3], weekdays[6]}
+    day = first
+    while day < date.today():
+        if day not in missed:
+            db.insert("attendance", {"employee_id": emp["id"], "work_date": day.isoformat(), "check_in": f"{day.isoformat()}T09:00:00",
+                                     "check_out": f"{day.isoformat()}T18:00:00", "status": "present", "source": "web", "note": ""})
+        day += timedelta(days=1)
+    # Leave Casual Leave empty and exactly one day of Earned Leave (pending requests hold the rest).
+    employee = db.fetch_one("SELECT * FROM employees WHERE id = ?", (emp["id"],))
+    available = {b["code"]: b for b in leave.balances_raw(employee, last.year)}
+    for code, keep in (("CL", 0), ("EL", 1)):
+        hold = available[code]["available"] - keep
+        if hold > 0:
+            db.insert("leave_requests", {"employee_id": emp["id"], "leave_type_id": available[code]["leave_type_id"],
+                                         "start_date": f"{last.year}-01-01", "end_date": f"{last.year}-01-01", "days": hold,
+                                         "half_day": 0, "reason": "hold", "status": "pending", "created_at": db.now_iso()})
+    assert attendance.settle_unplanned(employee) == 2
+    assert attendance.settle_unplanned(employee) == 0  # idempotent
+    rows = db.fetch_all("SELECT u.work_date, t.code FROM unplanned_leave u LEFT JOIN leave_types t ON t.id = u.leave_type_id "
+                        "WHERE u.employee_id = ? ORDER BY u.work_date", (emp["id"],))
+    assert [r["code"] for r in rows] == ["EL", None]  # Earned Leave first (Casual empty), then LWP
+    view = attendance.month_view(employee, last.year, last.month)
+    assert view["summary"]["unplanned_leave"] == 1 and view["summary"]["lwp"] == 1
+    # The LWP day is cut from salary.
+    hr_client.post("/api/hr/payroll/run", json={"period": f"{last.year}-{last.month:02d}"})
+    slip = db.fetch_one("SELECT * FROM payslips WHERE employee_id = ? AND period = ?", (emp["id"], f"{last.year}-{last.month:02d}"))
+    assert slip["lop_days"] == 1
+    # Correcting the attendance gives the day back.
+    attendance.release_unplanned(emp["id"], rows[1]["work_date"])
+    assert attendance.unpaid_unplanned_days(emp["id"], first.isoformat(), last.isoformat()) == 0
+
+
+def test_reimbursement_needs_a_pdf_bill(app, hr_client):
+    emp = _employee(hr_client, "Ravi R", "ravi@kairoz.test")
+    client = _login_new(app, emp)
+    form = {"kind": "reimbursement", "category": "Internet", "amount": "999", "description": "October broadband"}
+    assert client.post("/api/me/requests", data=form).status_code == 400  # no bill, no request
+    png = {"attachment": ("bill.png", b"\x89PNG\r\n\x1a\n0000", "image/png")}
+    assert client.post("/api/me/requests", data=form, files=png).status_code == 400
+    fake = {"attachment": ("bill.pdf", b"not really a pdf", "application/pdf")}
+    assert client.post("/api/me/requests", data=form, files=fake).status_code == 400
+    real = {"attachment": ("bill.pdf", b"%PDF-1.4\n%bill\n", "application/pdf")}
+    r = client.post("/api/me/requests", data=form, files=real)
+    assert r.status_code == 200, r.text
+    req = r.json()["request"]
+    assert hr_client.get(f"/api/hr/requests/{req['id']}/attachment").content.startswith(b"%PDF")
+    assert client.get(f"/api/me/requests/{req['id']}/attachment").status_code == 200

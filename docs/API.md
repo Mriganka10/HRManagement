@@ -47,7 +47,15 @@ Requires a staff session linked to an employee record. Team endpoints additional
 | POST | `/api/me/assistant` | Ask |
 | POST | `/api/me/assistant/confirm` | Confirm |
 | GET | `/api/me/attendance` | My Attendance |
-| POST | `/api/me/attendance/check-in` | Check In |
+| POST | `/api/me/attendance/check-in` | One-click check-in `{location}` – only when `HRM_CHECKIN_METHODS` includes `button` |
+| GET | `/api/me/check-in/options` | Methods, face set-up status, fingerprint devices, today |
+| POST | `/api/me/check-in/face` | Multipart `straight`, `turned` (JPEG), `latitude`, `longitude`, `accuracy`, `place` |
+| POST | `/api/me/check-in/biometric/options` | WebAuthn request options |
+| POST | `/api/me/check-in/biometric` | `{credential, location: {latitude, longitude, accuracy, place}}` |
+| POST | `/api/me/face/enroll` | Multipart `photo1`–`photo3` |
+| POST | `/api/me/biometric/register/options` | WebAuthn creation options |
+| POST | `/api/me/biometric/register` | `{credential, label}` |
+| DELETE | `/api/me/biometric/{device_id}` | Remove one of my devices |
 | POST | `/api/me/attendance/check-out` | Check Out |
 | GET | `/api/me/documents` | My Documents |
 | GET | `/api/me/documents/{doc_id}` | Read Document |
@@ -65,8 +73,9 @@ Requires a staff session linked to an employee record. Team endpoints additional
 | GET | `/api/me/profile` | Profile |
 | PUT | `/api/me/profile` | Update Profile |
 | GET | `/api/me/requests` | My Requests |
-| POST | `/api/me/requests` | Create Request |
+| POST | `/api/me/requests` | Create Request (multipart; `reimbursement` needs `attachment` = the bill as a PDF) |
 | GET | `/api/me/requests/{request_id}` | Request Detail |
+| GET | `/api/me/requests/{request_id}/attachment` | Open my bill / attachment |
 | POST | `/api/me/requests/{request_id}/cancel` | Request Cancel |
 | POST | `/api/me/requests/{request_id}/comments` | Request Comment |
 | GET | `/api/me/team` | Team |
@@ -89,6 +98,57 @@ Requires an HR session.
 | POST | `/api/hr/recruitment/openings` | Create Opening |
 | PUT | `/api/hr/recruitment/openings/{key}` | Update Opening |
 | GET | `/api/hr/recruitment/overview` | Overview |
+| GET | `/api/hr/checkin-setup` | Face set-ups and fingerprint devices per employee |
+| POST | `/api/hr/checkin-setup/face/{employee_id}/review` | `{approve, note}` |
+| DELETE | `/api/hr/checkin-setup/face/{employee_id}` | Reset a face set-up |
+| GET | `/api/hr/checkin-setup/face/{employee_id}/photo/{index}` | Face set-up photo 0–2 |
+| DELETE | `/api/hr/checkin-setup/device/{device_id}` | Remove a fingerprint device |
+| GET | `/api/hr/attendance-photo/{attendance_id}` | Check-in photo |
+| GET | `/api/hr/recruitment/drive/{role_key}` | Resume drive: files, decision boxes, counts, portal folder |
+| POST | `/api/hr/recruitment/drive/{role_key}/upload` | Upload resumes (multipart `files`, up to 100) |
+| POST | `/api/hr/recruitment/drive/{role_key}/sync` | Import new files from the SharePoint folder |
+| POST | `/api/hr/recruitment/drive/{role_key}/screen` | Initiate screening (runs in the background) |
+| PATCH | `/api/hr/recruitment/drive/files/{id}` | Add a missing email / name `{email, full_name}` |
+| DELETE | `/api/hr/recruitment/drive/files/{id}` | Remove an unscreened file |
+| GET | `/api/hr/recruitment/drive/files/{id}/resume` | Download the resume |
+| POST | `/api/hr/recruitment/drive/{role_key}/send-to-operations` | `{application_ids, emails, note}` – email Operation Heads with resumes attached |
+
+## HR – onboarding list (`/api/hr/onboarding`)
+
+Requires an HR session.
+
+| Method | Path | Endpoint |
+|---|---|---|
+| GET | `/api/hr/onboarding` | List, counts, candidates available from Selected |
+| POST | `/api/hr/onboarding/from-applications` | `{application_ids}` |
+| POST | `/api/hr/onboarding/manual` | Multipart: `full_name`, `email`, `role_key`, `resume` |
+| POST | `/api/hr/onboarding/initiate` | `{case_ids}` – profile from resume + onboarding login email |
+| GET | `/api/hr/onboarding/{id}` | Detail: profile, documents, KYC, offer, BGV |
+| DELETE | `/api/hr/onboarding/{id}` | Remove (not started) or withdraw |
+| PATCH | `/api/hr/onboarding/{id}/offer` | `{offer: {designation, department, work_location, employment_type, annual_ctc, date_of_joining}}` |
+| POST | `/api/hr/onboarding/{id}/resend` | New onboarding password by email |
+| GET | `/api/hr/onboarding/{id}/documents/{key}` | Open a document |
+| POST | `/api/hr/onboarding/{id}/documents/{key}/verify` | Verify one |
+| POST | `/api/hr/onboarding/{id}/documents/{key}/reject` | `{reason}` – candidate is asked to upload again |
+| POST | `/api/hr/onboarding/{id}/documents/verify-all` | Verify every uploaded document |
+| POST | `/api/hr/onboarding/{id}/bgv` | `{agency_email?, note?}` |
+| POST | `/api/hr/onboarding/{id}/bgv-result` | `{result: cleared|failed, note}` |
+| POST | `/api/hr/onboarding/{id}/create-employee` | `{offer}` – employee, account, salary, credentials email |
+
+## Onboarding portal (`/api/onboarding`)
+
+Signed in with the temporary `KZO####` user ID (separate `hrm_onboarding` cookie, so it never signs out an HR or employee session).
+
+| Method | Path | Endpoint |
+|---|---|---|
+| POST | `/api/onboarding/login` | `{user_id, password}` |
+| POST | `/api/onboarding/logout` | |
+| GET | `/api/onboarding/me` | Current step, profile, document tiles, KYC fields |
+| PUT | `/api/onboarding/profile` | `{profile, confirm}` – `confirm: true` is the OK button |
+| POST | `/api/onboarding/documents/{key}` | Multipart `file` |
+| GET | `/api/onboarding/documents/{key}` | View own upload |
+| POST | `/api/onboarding/documents/submit` | All required documents are in |
+| POST | `/api/onboarding/kyc` | `{kyc: {…, declaration: true}}` – completes onboarding |
 
 ## HR – people & operations (`/api/hr`)
 

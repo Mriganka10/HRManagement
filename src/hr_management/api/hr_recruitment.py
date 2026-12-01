@@ -1,14 +1,15 @@
 """HR → Recruitment: pipeline board, candidate detail (scorecard, SWOT), HR decisions,
-job openings, benchmarking, onboarding tracker, resume download, email log."""
+job openings, benchmarking, onboarding tracker, resume download, email log, and the resume
+drive (upload / SharePoint sync → Initiate screening → Selected / Rejected → Operation Heads)."""
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from .. import auth, db, pipeline, roles, storage
-from ..services import ServiceError, evaluation, onboarding, views
+from ..services import ServiceError, bulk_screening, evaluation, onboarding, views
 
 router = APIRouter(prefix="/api/hr/recruitment", tags=["hr-recruitment"])
 
@@ -130,3 +131,58 @@ def update_opening(key: str, payload: Annotated[dict, Body()], account: dict = D
     db.update("job_openings", role.id, {**fields, "updated_at": db.now_iso()})
     db.audit(account["user_id"], "opening_updated", "job_opening", key)
     return {"opening": roles.get_role(key).public()}  # type: ignore[union-attr]
+
+
+# ---- resume drive & bulk screening ------------------------------------------------------------
+
+@router.get("/drive/{role_key}")
+def drive_overview(role_key: str, account: dict = Depends(auth.require_hr)) -> dict:
+    return bulk_screening.overview(role_key)
+
+
+@router.post("/drive/{role_key}/upload")
+async def drive_upload(role_key: str, files: list[UploadFile] = File(...), account: dict = Depends(auth.require_hr)) -> dict:
+    if len(files) > 100:
+        raise ServiceError("Upload up to 100 resumes at a time.")
+    batch = [(f.filename or "resume", await f.read()) for f in files]
+    result = bulk_screening.add_uploads(role_key, batch, actor=account["user_id"])
+    return {**result, "drive": bulk_screening.overview(role_key)}
+
+
+@router.post("/drive/{role_key}/sync")
+def drive_sync(role_key: str, account: dict = Depends(auth.require_hr)) -> dict:
+    result = bulk_screening.sync_sharepoint(role_key, actor=account["user_id"])
+    return {**result, "drive": bulk_screening.overview(role_key)}
+
+
+@router.post("/drive/{role_key}/screen")
+def drive_screen(role_key: str, background: BackgroundTasks, account: dict = Depends(auth.require_hr)) -> dict:
+    """Initiate screening: queue new resumes; they are screened after this response returns."""
+    result = bulk_screening.initiate(role_key, actor=account["user_id"])
+    background.add_task(bulk_screening.process_queue, role_key)
+    return {**result, "drive": bulk_screening.overview(role_key)}
+
+
+@router.patch("/drive/files/{file_id}")
+def drive_set_contact(file_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    return {"file": bulk_screening.set_contact(file_id, email=str(payload.get("email") or ""), full_name=str(payload.get("full_name") or ""))}
+
+
+@router.delete("/drive/files/{file_id}")
+def drive_remove(file_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    bulk_screening.remove(file_id, actor=account["user_id"])
+    return {"ok": True}
+
+
+@router.get("/drive/files/{file_id}/resume")
+def drive_resume(file_id: int, account: dict = Depends(auth.require_hr)) -> Response:
+    name, data = bulk_screening.resume_file(file_id)
+    return Response(data, media_type=storage.content_type(name), headers={"Content-Disposition": f'inline; filename="{name}"',
+                                                                         "Cache-Control": "private, no-store"})
+
+
+@router.post("/drive/{role_key}/send-to-operations")
+def drive_send_to_operations(role_key: str, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    result = bulk_screening.send_to_operations(role_key, list(payload.get("application_ids") or []), str(payload.get("emails") or ""),
+                                               note=str(payload.get("note") or ""), actor=account)
+    return {**result, "drive": bulk_screening.overview(role_key)}

@@ -53,9 +53,12 @@ def dashboard() -> dict:
             "leave": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending'") or {}).get("n", 0)),
             "leave_hr": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending' AND approver_employee_id IS NULL") or {}).get("n", 0)),
             "requests": int((db.fetch_one("SELECT COUNT(*) AS n FROM service_requests WHERE status IN ('open', 'in_progress')") or {}).get("n", 0)),
-            "onboarding": int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding WHERE status = 'pending'") or {}).get("n", 0)),
+            "onboarding": int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding WHERE status = 'pending'") or {}).get("n", 0))
+                          # onboarding-list candidates waiting for HR: documents to verify, or BGV cleared
+                          + int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding_cases WHERE status IN ('submitted', 'bgv_cleared')") or {}).get("n", 0)),
             "awaiting_decision": stages.get(pipeline.INTERVIEW_PASSED, 0),
             "reviews_due": len(performance.due_reviews()),
+            "face_approvals": int((db.fetch_one("SELECT COUNT(*) AS n FROM face_profiles WHERE status = 'pending'") or {}).get("n", 0)),
         },
         "on_leave_today": db.fetch_all(
             """SELECT e.full_name, e.department, lt.name AS leave_name, lr.end_date FROM leave_requests lr

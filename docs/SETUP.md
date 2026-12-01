@@ -77,6 +77,14 @@ python -m hr_management --reload
 
 Open **http://127.0.0.1:8000**. You can also press **F5** and pick **HR Management (dev server)**, which runs it under the debugger.
 
+### Check-in by camera or fingerprint (once)
+
+```bash
+python -m hr_management download-face-models   # ~39 MB; otherwise downloaded on first face check-in
+```
+
+Open the portal at **http://localhost:8000** (not 127.0.0.1) so the browser allows the camera, location and fingerprint. See [CHECK_IN.md](CHECK_IN.md).
+
 ## 5. Walk through the whole flow
 
 1. **Careers**

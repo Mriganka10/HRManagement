@@ -21,7 +21,7 @@
     // 401 from a portal API = the session ended -> back to sign-in. Sign-in APIs themselves
     // (/api/auth/*) answer 401 for a wrong password or "nobody signed in"; those must reach
     // the page as a normal error, or the sign-in form would just reload with no message.
-    if (response.status === 401 && !path.startsWith('/api/auth/')) { window.location.href = window.HRM_LOGIN || '/login'; throw new Error('Please sign in.'); }
+    if (response.status === 401 && !path.startsWith('/api/auth/') && path !== '/api/onboarding/login') { window.location.href = window.HRM_LOGIN || '/login'; throw new Error('Please sign in.'); }
     if (response.status === 403 && /new password/i.test(data.detail || '')) { window.location.href = '/password'; throw new Error(data.detail); }
     if (!response.ok) {
       const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join(', ') : data.detail;
@@ -161,7 +161,11 @@
     return new Date(value).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   }
 
-  function label(value) { return String(value || '').replace(/_/g, ' '); }
+  // Attendance day categories (see services/attendance.py).
+  const STATUS_LABELS = { planned_leave: 'Planned Leave', unplanned_leave: 'Unplanned Leave', lwp: 'LWP', on_leave: 'Planned Leave',
+    not_recorded: 'Not recorded', not_marked: 'Not marked' };
+
+  function label(value) { return STATUS_LABELS[value] || String(value || '').replace(/_/g, ' '); }
 
   function pill(status, text) { return `<span class="pill ${esc(status)}">${esc(text || label(status))}</span>`; }
 
@@ -335,6 +339,6 @@
   window.HRM = {
     esc, api, toast, busy, act, confetti, confirmDialog, formDialog, formObject, logout, fmt, money, date, time, label, pill,
     table, bars, dial, animateIn, router, icon, shell, setPage, openDrawer, closeDrawer, options,
-    locale: LOCALE, t: (text) => (window.HRM_LANG ? window.HRM_LANG.t(text) : text),
+    STATUS_LABELS, locale: LOCALE, t: (text) => (window.HRM_LANG ? window.HRM_LANG.t(text) : text),
   };
 })();

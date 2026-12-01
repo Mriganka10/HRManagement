@@ -7,10 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
-from .. import auth, db, i18n
+from .. import auth, db, i18n, storage
 from ..engines.guardrails import enforce as enforce_limit
 from ..services import (
-    ServiceError, assistant, attendance, documents, leave, payroll, people, performance, policies, service_desk, talent,
+    ServiceError, assistant, attendance, biometric, checkin, documents, face, leave, payroll, people, performance, policies,
+    service_desk, talent,
 )
 
 router = APIRouter(prefix="/api/me", tags=["employee"])
@@ -119,8 +120,79 @@ def my_attendance(year: int = 0, month: int = 0, employee: dict = Depends(me)) -
 
 
 @router.post("/attendance/check-in")
-def check_in(employee: dict = Depends(me)) -> dict:
-    return {"today": attendance.check_in(employee)}
+def check_in(request: Request, payload: Annotated[dict | None, Body()] = None, employee: dict = Depends(me)) -> dict:
+    """One-click check-in: only when HRM_CHECKIN_METHODS includes "button"."""
+    return {"today": checkin.by_button(employee, (payload or {}).get("location"), auth.client_ip(request))}
+
+
+# ---- check-in by face or fingerprint --------------------------------------------------------
+
+def _origin(request: Request) -> str:
+    return request.headers.get("origin") or f"{request.url.scheme}://{request.url.netloc}"
+
+
+async def _image(upload: UploadFile | None) -> bytes | None:
+    if upload is None:
+        return None
+    data = await upload.read(face.MAX_IMAGE_BYTES + 1)
+    if len(data) > face.MAX_IMAGE_BYTES:
+        raise ServiceError("The camera photo is too large.")
+    return data
+
+
+def _location(latitude: str, longitude: str, accuracy: str, place: str) -> dict:
+    return {"latitude": latitude, "longitude": longitude, "accuracy": accuracy, "place": place}
+
+
+@router.get("/check-in/options")
+def check_in_options(employee: dict = Depends(me)) -> dict:
+    return checkin.options(employee, employee["_account"])
+
+
+@router.post("/check-in/face")
+async def check_in_face(request: Request, straight: UploadFile = File(...), turned: UploadFile | None = File(None),
+                        latitude: str = Form(""), longitude: str = Form(""), accuracy: str = Form(""), place: str = Form(""),
+                        employee: dict = Depends(me)) -> dict:
+    today = checkin.by_face(employee, await _image(straight), await _image(turned), _location(latitude, longitude, accuracy, place),
+                            auth.client_ip(request))
+    return {"today": today}
+
+
+@router.post("/check-in/biometric/options")
+def check_in_biometric_options(request: Request, employee: dict = Depends(me)) -> dict:
+    return {"publicKey": checkin.biometric_options(employee, employee["_account"], _origin(request))}
+
+
+@router.post("/check-in/biometric")
+def check_in_biometric(request: Request, payload: Annotated[dict, Body()], employee: dict = Depends(me)) -> dict:
+    today = checkin.by_biometric(employee, employee["_account"], payload.get("credential") or {}, payload.get("location") or {},
+                                 _origin(request), auth.client_ip(request))
+    return {"today": today}
+
+
+@router.post("/face/enroll")
+async def face_enroll(photo1: UploadFile = File(...), photo2: UploadFile = File(...), photo3: UploadFile = File(...),
+                      employee: dict = Depends(me)) -> dict:
+    photos = [await _image(p) for p in (photo1, photo2, photo3)]
+    return {"profile": face.enrol(employee, photos, actor=employee["_account"]["user_id"])}
+
+
+@router.post("/biometric/register/options")
+def biometric_register_options(request: Request, employee: dict = Depends(me)) -> dict:
+    return {"publicKey": biometric.registration_options(employee["_account"], employee, _origin(request))}
+
+
+@router.post("/biometric/register")
+def biometric_register(request: Request, payload: Annotated[dict, Body()], employee: dict = Depends(me)) -> dict:
+    devices = biometric.register(employee["_account"], employee, payload.get("credential") or {}, str(payload.get("label") or ""),
+                                 _origin(request))
+    return {"devices": devices}
+
+
+@router.delete("/biometric/{device_id}")
+def biometric_remove(device_id: int, employee: dict = Depends(me)) -> dict:
+    biometric.remove(employee["_account"]["id"], device_id, actor=employee["_account"]["user_id"])
+    return {"devices": biometric.devices(employee["_account"]["id"])}
 
 
 @router.post("/attendance/check-out")
@@ -192,6 +264,16 @@ def request_detail(request_id: int, employee: dict = Depends(me)) -> dict:
     if request["employee_id"] != employee["id"]:
         raise HTTPException(status_code=404, detail="Request not found.")
     return {"request": request}
+
+
+@router.get("/requests/{request_id}/attachment")
+def request_attachment(request_id: int, employee: dict = Depends(me)) -> Response:
+    """The employee's own bill/attachment for a request."""
+    request = service_desk.get(request_id)
+    if request["employee_id"] != employee["id"] or not request.get("attachment_key"):
+        raise HTTPException(status_code=404, detail="No attachment.")
+    return Response(storage.get(request["attachment_key"]), media_type=storage.content_type(request["attachment_key"]),
+                    headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/requests/{request_id}/comments")

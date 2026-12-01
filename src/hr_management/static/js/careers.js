@@ -22,7 +22,9 @@
       state.apps = apps.applications;
       document.getElementById('me-email').textContent = me.email;
       document.getElementById('me-avatar').textContent = me.email.slice(0, 1).toUpperCase();
-      if (state.apps.length) { state.currentId = state.apps[0].id; renderApplication(); } else { renderApply(); }
+      // A one-click email link opens the application it was sent for (#app-<id>).
+      const linked = Number((window.location.hash.match(/^#app-(\d+)$/) || [])[1]);
+      if (state.apps.length) { state.currentId = state.apps.some((a) => a.id === linked) ? linked : state.apps[0].id; renderApplication(); } else { renderApply(); }
     } catch (error) {
       main.innerHTML = `<div class="panel empty">${esc(error.message)}</div>`;
     }
@@ -169,7 +171,7 @@
       { name: 'Mock test', note: PASSED_ATS.includes(s) ? testNote : '', cls: s === 'test_rejected' ? 'stopped' : PASSED_TEST.includes(s) ? 'done' : ['test_pending', 'test_in_progress'].includes(s) ? `current ${s === 'test_pending' ? 'action' : ''}` : '' },
       { name: 'Interview', note: PASSED_TEST.includes(s) ? ivNote : '', cls: s === 'interview_rejected' ? 'stopped' : AFTER_INTERVIEW.includes(s) ? 'done' : ['interview_pending', 'interview_in_progress'].includes(s) ? `current ${s === 'interview_pending' ? 'action' : ''}` : '' },
       { name: 'Selection', note: s === 'interview_passed' ? 'HR is deciding' : ['selected', 'hired'].includes(s) ? 'Selected' : '', cls: s === 'not_selected' ? 'stopped' : ['selected', 'hired'].includes(s) ? 'done' : s === 'interview_passed' ? 'current' : '' },
-      { name: 'Onboarding', note: s === 'hired' ? `Employee ${(app.onboarding || {}).employee_code || ''}` : s === 'selected' ? 'Form pending' : '', cls: s === 'hired' ? 'finished' : s === 'selected' ? 'current action' : '' },
+      { name: 'Onboarding', note: s === 'hired' ? `Employee ${(app.onboarding || {}).employee_code || ''}` : s === 'selected' ? (app.source === 'drive' ? 'HR will contact you' : 'Form pending') : '', cls: s === 'hired' ? 'finished' : s === 'selected' ? 'current action' : '' },
     ];
     const reached = Math.max(0, list.map((x) => x.cls).reduce((acc, cls, idx) => (cls ? idx : acc), 0));
     const stopped = list.some((x) => x.cls === 'stopped');
@@ -200,6 +202,11 @@
       hired: ['passed', `Welcome to Kairoz! You are now an employee`, `Your employee ID is ${esc((app.onboarding || {}).employee_code || '')} and you join on ${date((app.onboarding || {}).date_of_joining)}. Your user ID and temporary password were emailed to you.`, '<a class="btn" href="/login?as=employee">Go to the employee portal</a>'],
       screening: ['active', 'Scoring your resume', 'This takes a few seconds.', ''],
     };
+    // Candidates HR added from the resume drive: selection is followed by HR's own onboarding process.
+    if (app.source === 'drive') {
+      bands.selected = ['passed', `Congratulations, you have been selected as ${role}`, 'You cleared every round. Our HR team will contact you shortly with the next steps for onboarding.', ''];
+      if (s === 'hired') bands.hired = ['passed', 'Welcome to Kairoz! You are now an employee', 'Your employee user ID and temporary password were emailed to you.', '<a class="btn" href="/login?as=employee">Go to the employee portal</a>'];
+    }
     const [tone, title, text, action] = bands[s] || bands.screening;
     return `<div class="stage-band ${tone}"><div><h3>${title}</h3><p>${text}</p>
       ${['ats_rejected', 'test_rejected', 'interview_rejected', 'interview_passed', 'test_pending', 'interview_pending', 'selected', 'not_selected', 'hired'].includes(s) ? '<p class="faint" style="margin-top:.5rem">We have emailed you this update.</p>' : ''}</div>${action}</div>`;
@@ -574,7 +581,7 @@
         document.removeEventListener('visibilitychange', onVisibility);
         exitFocus();
         await refresh(app.id);
-        if (data.application.stage.key === 'selected') { confetti(); toast('Congratulations! You have been selected. Complete your onboarding form.', 'ok'); }
+        if (data.application.stage.key === 'selected') { confetti(); toast(data.application.source === 'drive' ? 'Congratulations! You have been selected. HR will contact you with the next steps.' : 'Congratulations! You have been selected. Complete your onboarding form.', 'ok'); }
         else if (data.application.stage.key === 'interview_passed') { confetti(); toast('You cleared the interview. HR will share the next steps soon.', 'ok'); }
         else toast('Your interview has been scored. We have emailed you the result.');
       } catch (error) {

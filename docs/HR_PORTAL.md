@@ -4,7 +4,9 @@ HR staff sign in with a **`KZH####` user ID and password**. There are two roles:
 * `hr_admin`: everything, including creating other administrators.
 * `hr`: everything except creating or resetting administrators.
 
-The sidebar badges show work that needs attention: candidates awaiting a decision, onboarding forms pending, leave waiting on HR, open requests, and reviews due.
+The sidebar badges show work that needs attention: candidates awaiting a decision, onboarding forms pending (and onboarding-list candidates whose documents need checking or whose BGV is cleared), leave waiting on HR, open requests, and reviews due.
+
+**Attendance** shows Present, Late, **Planned Leave** (approved leave), **Unplanned Leave** (a missed working day taken from Casual, then Earned Leave) and **LWP** (a missed day with no balance left, cut from salary). **Service desk** shows the bill (PDF) on every reimbursement.
 
 ## Overview
 
@@ -24,7 +26,8 @@ The sidebar badges show work that needs attention: candidates awaiting a decisio
 | **Hiring pipeline** | Board columns: resume screen, mock test, interview, decision, selected and hired. Filter by role or search. A candidate card opens a drawer with the decision panel (Select / Not selected), competency scorecard, evidence-based SWOT, integrity signals, ATS breakdown, test topic results, interview summary and full transcript (including code), emails sent, timeline and resume download |
 | **Job openings** | Create and edit openings (title, department, location, minimum years, CTC, openings, required skills, description), and open or close them |
 | **Benchmarking** | Rank all candidates for one role on the same criteria, with each competency compared to the role average |
-| **Onboarding** | Each selected candidate: waiting for the form, or completed with Employee ID and joining date |
+| **Hiring pipeline → Resume drive & screening** | Per opening: upload resumes (or sync the SharePoint folder), **Initiate screening**, and watch the **In progress / Selected / Rejected** boxes fill with each phase's score and the rejection reason; **Send to Operation Heads** with resumes attached. See RECRUITMENT.md §8 |
+| **Onboarding** | **Onboarding list**: add candidates from Selected or manually, **Initiate onboarding**, follow each candidate's progress, verify or reject documents, send for background verification, record the result and **Create employee**. **Careers-portal forms**: the original tracker. See ONBOARDING.md |
 
 ## People
 
@@ -32,7 +35,7 @@ The sidebar badges show work that needs attention: candidates awaiting a decisio
 |---|---|
 | **Employees** | Directory with search and department/status filters. **Add employee** for existing staff. The profile has seven tabs: **Overview** (personal, bank, skills, skill gap, education, experience), **Job & access** (designation, department, reporting manager, status, joining/probation/exit dates, location; reset password or deactivate the account; direct reports), **Leave** (balances, history, approve/reject, attendance calendar), **Payroll** (CTC, monthly TDS, payslips), **Requests**, **Performance** (reviews, add review), **Documents** (generate certificates and letters) |
 | **Leave** | The approval queue for all leave. Requests without a manager wait here; HR can decide any request. Edit leave types (quota, notice, maximum consecutive days, paid, half days, probation). Manage holidays |
-| **Attendance** | Day view per employee: status, check-in and check-out. Pick any date |
+| **Attendance** | **Day view**: status, check-in and check-out, how they checked in (face with match score, fingerprint with device), where (map link, or the place they typed) and the check-in photo. **Check-in setup**: approve or reject face set-ups (3 photos), reset a face, remove fingerprint devices. See [CHECK_IN.md](CHECK_IN.md) |
 | **Payroll** | Run payroll for a month: every active employee, pro-rated for joining date and unpaid leave, with PF, PT and TDS. Payslip list with totals. Salary structures (click through to edit CTC/TDS) |
 | **Service desk** | Every employee request in one queue. Filter by status and type. Open a request to reply, mark it in progress, or approve/resolve or reject. Approving has effects: an attendance correction updates attendance, a document request generates the document, a resignation moves the employee to notice with an exit date |
 | **Policies** | Write and edit company policies (one rule per line works best). Employees read them and the AI assistant answers from them |
