@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, HTTPExcepti
 from fastapi.responses import Response
 
 from .. import auth, db, pipeline, roles, storage
-from ..services import ServiceError, bulk_screening, evaluation, onboarding, views
+from ..services import ServiceError, bulk_screening, calibration, evaluation, interview, onboarding, views
 
 router = APIRouter(prefix="/api/hr/recruitment", tags=["hr-recruitment"])
 
@@ -38,6 +38,13 @@ def detail(application_id: int, account: dict = Depends(auth.require_hr)) -> dic
 @router.post("/applications/{application_id}/decision")
 def decision(application_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
     app = onboarding.hr_decide(application_id, select=bool(payload.get("select")), actor=account, note=str(payload.get("note") or ""))
+    return {"application": views.hr_detail(app)}
+
+
+@router.post("/applications/{application_id}/interview-review")
+def interview_review(application_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    """HR clears or rejects an interview that is under review (the candidate is emailed)."""
+    app = interview.hr_review(application_id, clear=bool(payload.get("clear")), actor=account, note=str(payload.get("note") or ""))
     return {"application": views.hr_detail(app)}
 
 
@@ -186,3 +193,51 @@ def drive_send_to_operations(role_key: str, payload: Annotated[dict, Body()], ac
     result = bulk_screening.send_to_operations(role_key, list(payload.get("application_ids") or []), str(payload.get("emails") or ""),
                                                note=str(payload.get("note") or ""), actor=account)
     return {**result, "drive": bulk_screening.overview(role_key)}
+
+
+# ---- calibration of pass marks (past applicants with known outcomes) -----------------------
+
+@router.get("/calibration/{role_key}")
+def calibration_overview(role_key: str, account: dict = Depends(auth.require_hr)) -> dict:
+    return calibration.overview(role_key)
+
+
+@router.post("/calibration/{role_key}/upload")
+def calibration_upload(role_key: str, files: list[UploadFile] = File(...), account: dict = Depends(auth.require_hr)) -> dict:
+    # A plain (threaded) route: scoring scanned resumes with OCR can take a few seconds each.
+    batch = [(f.filename or "resume", f.file.read()) for f in files]
+    result = calibration.add_samples(role_key, batch, actor=account["user_id"])
+    return {**result, "calibration": calibration.overview(role_key)}
+
+
+@router.patch("/calibration/samples/{sample_id}")
+def calibration_label(sample_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    return {"sample": calibration.public_sample(calibration.set_outcome(sample_id, str(payload.get("outcome") or "")))}
+
+
+@router.delete("/calibration/samples/{sample_id}")
+def calibration_remove(sample_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    calibration.remove(sample_id)
+    return {"ok": True}
+
+
+@router.post("/calibration/{role_key}/rescore")
+def calibration_rescore(role_key: str, account: dict = Depends(auth.require_hr)) -> dict:
+    return {"rescored": calibration.rescore(role_key), "calibration": calibration.overview(role_key)}
+
+
+@router.post("/calibration/{role_key}/pass-mark")
+def calibration_apply(role_key: str, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr_admin)) -> dict:
+    """Apply a pass mark for this opening (scope "opening") or for all openings (scope "all"). HR admins only."""
+    scope_key = "" if payload.get("scope") == "all" else role_key
+    stage = str(payload.get("stage") or "")
+    if payload.get("reset"):
+        calibration.reset_pass_mark(stage, role_key=scope_key, actor=account)
+    else:
+        try:
+            value = float(payload.get("value"))
+        except (TypeError, ValueError) as exc:
+            raise ServiceError("Enter a number for the pass mark.") from exc
+        calibration.apply_pass_mark(stage, value, role_key=scope_key, actor=account,
+                                    detail={"from": "calibration", "opening": role_key})
+    return {"calibration": calibration.overview(role_key)}

@@ -38,6 +38,12 @@
 * Fingerprints never reach the server: WebAuthn devices sign a one-time challenge (used once, 5-minute expiry) with a device-bound key. Check-in attempts are rate-limited per employee.
 * Details: [CHECK_IN.md](CHECK_IN.md).
 
+## Assessment monitoring and interview code
+
+* Camera monitoring runs in the candidate's browser. **No video or audio is uploaded or stored**; only the type of event (for example "more than one face") and its time are kept, as evidence for HR, never as an automatic rejection.
+* Candidates' interview code runs in a sandbox: a separate process per run with an empty environment, CPU, memory and file-size limits, no new processes, and no file, network or process access (Python audit hook; Node permission model with an empty context; SQL limited to `SELECT` on an in-memory copy). On AWS it runs in a sidecar container with no secrets, a read-only file system and no Linux capabilities. Expected answers never enter the sandbox.
+* Scanned resumes are read with OCR in memory; only the original file is stored.
+
 ## LLM safety (when enabled)
 
 * Every piece of untrusted text (resume, answers, employee messages) is wrapped in data blocks with instructions not to follow it. Known injection phrases are neutralised.
@@ -69,4 +75,5 @@ HR can read it under **Admin → Audit log**. Every email sent is in `email_log`
 * Put AWS WAF managed rules in front of the ALB.
 * Turn on RDS Multi-AZ and keep deletion protection on.
 * Consider column-level encryption (KMS) for PAN and bank fields if your compliance programme requires it. The masking and audit already limit who sees them.
+* Keep `HRM_INTERVIEW_REVIEW=flagged` so no candidate is rejected on an AI interview score alone, and set `LLM_API_KEY_SECRET_ARN` so answers are judged against model key points by the AI judge. Automated hiring decisions are regulated in some places (EU AI Act "high-risk", New York City bias audits) and India's DPDP Act requires notice and consent for processing candidates' data.
 * Define a data retention period for rejected candidates' resumes. Delete them with an S3 lifecycle rule on `hrm/resumes/` and a scheduled cleanup of old `applications`.

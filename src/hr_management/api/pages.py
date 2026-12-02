@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
@@ -21,11 +22,20 @@ router = APIRouter(include_in_schema=False)
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
 
+def _proctor_assets() -> str:
+    """Point camera monitoring at the self-hosted MediaPipe files when they are installed."""
+    from ..services.proctor_assets import browser_config
+
+    config = browser_config()
+    return f"<script>window.HRM_PROCTOR_ASSETS = {json.dumps(config)};</script>" if config else ""
+
+
 def _page(name: str, request: Request, session: dict | None = None) -> HTMLResponse:
     marks = pipeline.thresholds()
     html = (TEMPLATES / name).read_text(encoding="utf-8")
     for key, value in {"COMPANY": get_settings().company_name, "ATS": format_score(marks["ats"]), "TEST": format_score(marks["test"]),
-                       "INTERVIEW": format_score(marks["interview"]), "VERSION": __version__, "LANG_PICKER": i18n.picker_html()}.items():
+                       "INTERVIEW": format_score(marks["interview"]), "VERSION": __version__, "LANG_PICKER": i18n.picker_html(),
+                       "PROCTOR_ASSETS": _proctor_assets() if "{{PROCTOR_ASSETS}}" in html else ""}.items():
         html = html.replace("{{" + key + "}}", value)
     lang = i18n.request_lang(request, session)
     return HTMLResponse(i18n.localize_html(html, lang, __version__),

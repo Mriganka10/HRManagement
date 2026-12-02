@@ -10,11 +10,13 @@ An AI workforce platform with HRMS at its foundation. A single portal for **Kair
 | **New joiners** | temporary onboarding ID (`KZO1001`) + password at `/onboarding/login` | Check the profile made from their resume, upload documents (each tile turns green when accepted), fill the KYC form |
 
 ```
-Resume ─► ATS ≥ 75 ─► Mock test ≥ 70% ─► AI interview ≥ 75 ─► Selected ─► Onboarding form ─► Employee account
-  │           │ no           │ no                │ no                (auto, or HR decides)   (prefilled from     (KZE user ID +
-  │           └─ rejection   └─ rejection        └─ rejection                                resume, editable)   temp password)
+Resume ─► Fit ≥ 75 ─► Mock test ≥ 70% ─► AI interview ≥ 75 ─► Selected ─► Onboarding form ─► Employee account
+  │           │ no           │ no                │ below / flagged     (auto, or HR decides)   (prefilled from     (KZE user ID +
+  │           └─ rejection   └─ rejection        └─ HR review: reads the answers → clear or reject   resume)    temp password)
   └─ every step emails the candidate automatically
 ```
+
+Screening is built for real hiring decisions: resumes are read column by column or with OCR and scored mainly on skills and experience; the mock test is camera-monitored and never repeats questions for a candidate; interview answers are judged against model key points (AI judge + rules) and code runs against hidden tests in a sandbox; no one is rejected on an interview score alone; and pass marks can be calibrated on Kairoz's own past applicants (**HR → Calibration**). See [docs/RECRUITMENT.md](docs/RECRUITMENT.md).
 
 HR can also run the same rounds on resumes it collects itself (**Resume drive**: portal upload or the company SharePoint folder → *Initiate screening* → Selected / Rejected boxes with each phase's score → *Send to Operation Heads*), then onboard through the **Onboarding list** (profile from resume → documents → KYC → document checks → background verification → *Create employee*). See `docs/RECRUITMENT.md` §8 and `docs/ONBOARDING.md`.
 

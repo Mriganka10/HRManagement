@@ -95,6 +95,12 @@ class Settings:
     test_grace_seconds: int = 60
     interview_mode: str = "standard"
     max_upload_mb: int = 5
+    # Industry-level screening
+    ats_scoring: str = "employer"         # employer (fit first, little weight on formatting) | ats (job-seeker style score)
+    interview_review: str = "flagged"     # flagged: low/flagged interviews go to HR review, never auto-rejected | off
+    interview_require_ai: bool = False    # true: an interview scored without the AI judge always goes to HR review
+    proctoring: str = "camera"            # camera: test + interview need camera/mic monitoring | off
+    proctor_terminate_after: int = 3      # monitoring warnings that end an assessment (it is then graded and flagged)
 
     # --- people operations
     probation_months: int = 6
@@ -202,6 +208,11 @@ def load_settings() -> Settings:
         test_grace_seconds=_int("HRM_TEST_GRACE_SECONDS", 60),
         interview_mode=_str("HRM_INTERVIEW_MODE", "standard").lower(),
         max_upload_mb=_int("HRM_MAX_UPLOAD_MB", _int("HRM_MAX_RESUME_MB", 5)),
+        ats_scoring="ats" if _str("HRM_ATS_SCORING", "employer").lower() == "ats" else "employer",
+        interview_review="off" if _str("HRM_INTERVIEW_REVIEW", "flagged").lower() in {"off", "false", "0", "no"} else "flagged",
+        interview_require_ai=_bool("HRM_INTERVIEW_REQUIRE_AI", production),
+        proctoring="off" if _str("HRM_PROCTORING", "camera").lower() in {"off", "false", "0", "no"} else "camera",
+        proctor_terminate_after=max(1, _int("HRM_PROCTOR_TERMINATE_AFTER", 3)),
         probation_months=_int("HRM_PROBATION_MONTHS", 6),
         work_week_days=6 if _int("HRM_WORK_WEEK_DAYS", 5) == 6 else 5,
         office_start_time=_str("HRM_OFFICE_START_TIME", "09:30"),

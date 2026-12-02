@@ -270,6 +270,35 @@ def statements(postgres: bool) -> list[str]:
             output_tokens INTEGER NOT NULL, cost_usd {real} NOT NULL, ok INTEGER NOT NULL, day TEXT NOT NULL,
             created_at TEXT NOT NULL
         )""",
+        # ------------------------------------------------------------------ industry-level screening
+        # Camera/microphone monitoring of the mock test and the interview (signals only, no video).
+        f"""CREATE TABLE IF NOT EXISTS assessment_proctor (
+            id {pk}, application_id {big} NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+            warnings INTEGER NOT NULL DEFAULT 0, last_seen {real} NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, UNIQUE (application_id, kind)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS assessment_proctor_events (
+            id {pk}, application_id {big} NOT NULL, kind TEXT NOT NULL, event_id TEXT NOT NULL, signal TEXT NOT NULL,
+            confidence {real}, action TEXT NOT NULL, ts {real} NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE (application_id, kind, event_id)
+        )""",
+        # Which test questions each candidate was served (no repeats; least-exposed questions first).
+        f"""CREATE TABLE IF NOT EXISTS test_question_log (
+            id {pk}, application_id {big} NOT NULL, email TEXT NOT NULL, question_id TEXT NOT NULL, created_at TEXT NOT NULL
+        )""",
+        # Pass marks HR applied from calibration (role_key '' = all openings).
+        f"""CREATE TABLE IF NOT EXISTS pass_marks (
+            id {pk}, stage TEXT NOT NULL, role_key TEXT NOT NULL DEFAULT '', value {real} NOT NULL,
+            source TEXT NOT NULL DEFAULT 'calibration', detail TEXT NOT NULL DEFAULT '{{}}', updated_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (stage, role_key)
+        )""",
+        # Past applicants with known outcomes, used to calibrate the resume pass mark.
+        f"""CREATE TABLE IF NOT EXISTS calibration_samples (
+            id {pk}, role_key TEXT NOT NULL, file_name TEXT NOT NULL, file_key TEXT NOT NULL DEFAULT '',
+            content_hash TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', ats_score {real}, ats_fit {real},
+            detail TEXT NOT NULL DEFAULT '{{}}', error TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (role_key, content_hash)
+        )""",
         # ------------------------------------------------------------------ indexes
         "CREATE INDEX IF NOT EXISTS idx_applications_email ON applications (email)",
         "CREATE INDEX IF NOT EXISTS idx_applications_stage ON applications (stage)",
@@ -289,6 +318,10 @@ def statements(postgres: bool) -> list[str]:
         "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_app ON onboarding_cases (application_id)",
         "CREATE INDEX IF NOT EXISTS idx_webauthn_account ON webauthn_credentials (account_id)",
         "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_email ON onboarding_cases (email)",
+        "CREATE INDEX IF NOT EXISTS idx_proctor_events_app ON assessment_proctor_events (application_id, kind)",
+        "CREATE INDEX IF NOT EXISTS idx_test_questions_email ON test_question_log (email)",
+        "CREATE INDEX IF NOT EXISTS idx_test_questions_question ON test_question_log (question_id)",
+        "CREATE INDEX IF NOT EXISTS idx_calibration_role ON calibration_samples (role_key)",
     ]
 
 

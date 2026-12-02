@@ -30,6 +30,8 @@ DEFAULT_LIMITS: dict[str, tuple[int, int]] = {
     "otp_verify_ip": (30, 15 * 60),
     "staff_login_ip": (30, 15 * 60),  # HR Management: user-ID/password sign-in
     "checkin_attempt": (20, 15 * 60),  # HR Management: face / fingerprint check-in attempts per employee
+    "code_run": (40, 60 * 60),  # HR Management: "Run sample tests" in the interview, per application
+    "proctor_event": (300, 60 * 60),  # HR Management: camera-monitoring events per application
     "assistant": (120, 60 * 60),  # HR Management: employee assistant messages per hour
     "register_ip": (10, 60 * 60),
     # Expensive work (portal calls, LLM calls, PDF rendering)

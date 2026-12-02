@@ -35,6 +35,9 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HRM_SECRET_KEY", "test-secret")
     monkeypatch.setenv("HRM_AUTO_SELECT", "true")
     monkeypatch.setenv("HRM_BOOTSTRAP_HR_EMAIL", "")
+    # Camera monitoring needs a browser; tests that exercise it turn it on themselves.
+    monkeypatch.setenv("HRM_PROCTORING", "off")
+    monkeypatch.setenv("HRM_CODE_RUNNER", "local")
     for name in ("HRM_LLM_API_KEY", "HRM_INTERVIEW_LLM_API_KEY", "HRM_MOCK_TEST_LLM_API_KEY", "HRM_ASSISTANT_LLM_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     from hr_management import settings

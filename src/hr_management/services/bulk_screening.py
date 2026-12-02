@@ -38,7 +38,7 @@ from ..engines.resume import parse_resume
 from ..roles import get_role
 from ..settings import get_settings
 from . import ServiceError, sharepoint
-from .screening import ALLOWED_EXTENSIONS, MIN_RESUME_CHARS, score_for_role
+from .screening import ALLOWED_EXTENSIONS, IMAGE_SIGNATURES, MIN_RESUME_CHARS, score_text_for_role
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 PHONE_RE = re.compile(r"(\+?\d[\d\s-]{8,}\d)")
@@ -46,7 +46,7 @@ YEARS_RE = re.compile(r"(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years|yrs)\b", re.I)
 NAME_STOP = re.compile(r"resume|curriculum|vitae|profile|summary|contact|email|phone|@|\d|http", re.I)
 
 IN_PROGRESS = (pipeline.SCREENING, pipeline.TEST_PENDING, pipeline.TEST_IN_PROGRESS, pipeline.INTERVIEW_PENDING,
-               pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_PASSED)
+               pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_REVIEW, pipeline.INTERVIEW_PASSED)
 SELECTED_STAGES = (pipeline.SELECTED, pipeline.HIRED)
 REJECTED_STAGES = (pipeline.ATS_REJECTED, pipeline.TEST_REJECTED, pipeline.INTERVIEW_REJECTED, pipeline.NOT_SELECTED)
 REJECTED_AT = {pipeline.ATS_REJECTED: "Resume screening", pipeline.TEST_REJECTED: "Mock test",
@@ -98,7 +98,7 @@ def extract_contact(text: str) -> dict:
 def _check_file(name: str, data: bytes) -> str:
     suffix = Path(name or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
-        raise ServiceError(f"{name}: upload a PDF, DOCX, TXT or MD resume.")
+        raise ServiceError(f"{name}: upload a PDF, DOCX, TXT, MD, PNG or JPG resume.")
     if not data:
         raise ServiceError(f"{name}: the file is empty.")
     if len(data) > get_settings().max_upload_mb * 1024 * 1024:
@@ -107,6 +107,8 @@ def _check_file(name: str, data: bytes) -> str:
         raise ServiceError(f"{name}: this file is not a valid PDF.")
     if suffix == ".docx" and not data.startswith(b"PK"):
         raise ServiceError(f"{name}: this file is not a valid DOCX.")
+    if suffix in {".png", ".jpg", ".jpeg"} and not data.startswith(IMAGE_SIGNATURES):
+        raise ServiceError(f"{name}: this file is not a valid PNG or JPG image.")
     return suffix
 
 
@@ -266,11 +268,12 @@ def _screen_one(row: dict) -> None:
         local = Path(tmp) / f"resume{suffix}"
         local.write_bytes(data)
         try:
-            text = parse_resume(local).text
+            resume = parse_resume(local)  # read once (OCR for scans and photos is the slow part)
         except Exception as exc:  # noqa: BLE001
-            raise ServiceError("We could not read this resume. Upload a text-based PDF or DOCX.") from exc
+            raise ServiceError("We could not read this resume. Upload a PDF, DOCX or a clear photo of it.") from exc
+        text = resume.text
         if len(text) < MIN_RESUME_CHARS:
-            raise ServiceError("Not enough text in this resume. Scanned or image PDFs are not supported.")
+            raise ServiceError("Not enough readable text in this resume. If it is a scan or photo, it may be too blurry.")
         contact = extract_contact(text)
         email = row["email"] or contact["email"]
         full_name = row["full_name"] or contact["full_name"] or email.split("@")[0]
@@ -285,7 +288,7 @@ def _screen_one(row: dict) -> None:
                                                    "full_name": full_name[:120], "error": "This candidate already has an application for this opening.",
                                                    "updated_at": db.now_iso()})
             return
-        report = score_for_role(local, role, experience_years=contact["experience_years"], full_name=full_name, email=email)
+        report = score_text_for_role(resume, role, experience_years=contact["experience_years"], full_name=full_name, email=email)
     application_id = db.create_application(
         email=email, role_key=role.key, role_title=role.title, full_name=full_name[:120], phone=contact["phone"][:30],
         experience_years=contact["experience_years"], resume_name=row["file_name"], resume_path=row["storage_key"],
@@ -295,7 +298,7 @@ def _screen_one(row: dict) -> None:
     db.ensure_user(email)
     db.add_event(application_id, "added_from_drive", actor=row.get("uploaded_by") or "hr", to_stage=pipeline.SCREENING,
                  detail={"resume": row["file_name"], "source": row["source"]})
-    decision = pipeline.decide_ats(float(report["score"]))
+    decision = pipeline.decide_ats(float(report["score"]), role.key)
     db.transition_stage(application_id, (pipeline.SCREENING,), decision.next_stage, ats_score=decision.score, ats_report=report)
     db.add_event(application_id, "ats_scored", actor="system", from_stage=pipeline.SCREENING, to_stage=decision.next_stage,
                  detail={"score": decision.score, "threshold": decision.threshold, "passed": decision.passed})
@@ -303,7 +306,7 @@ def _screen_one(row: dict) -> None:
                                            "full_name": full_name[:120], "error": "", "updated_at": db.now_iso()})
     app = db.application(application_id)
     notifications.send_stage_email(decision.email_kind, app, score=decision.score, threshold=decision.threshold,
-                                   next_threshold=get_settings().test_pass_percent if decision.passed else None)
+                                   next_threshold=pipeline.pass_marks(role.key)["test"] if decision.passed else None)
 
 
 # ---- why someone was rejected ---------------------------------------------------------------
@@ -376,7 +379,7 @@ def overview(role_key: str) -> dict:
         "sharepoint": {**sharepoint.status(), "folder": sharepoint.folder_for(role.title, role.key)},
         "portal_folder": portal_folder(role.key),
         "max_upload_mb": get_settings().max_upload_mb,
-        "thresholds": pipeline.thresholds(),
+        "thresholds": pipeline.thresholds(role_key),
         "files": files, "file_counts": counts, "processing": counts["queued"] + counts["screening"] > 0,
         "boxes": boxes, "counts": {name: len(rows) for name, rows in boxes.items()},
     }

@@ -71,6 +71,11 @@ def integrity_flags(test: dict, interview: dict) -> list[dict]:
         flags.append({"level": "review", "text": f"Left the interview tab {ii['tab_switches']} times."})
     if int(ii.get("paste_events", 0)) >= 2:
         flags.append({"level": "review", "text": f"Pasted text into {ii['paste_events']} interview answers."})
+    for name, record in (("mock test", ti), ("interview", ii)):  # camera monitoring
+        if record.get("proctor_status") == "terminated":
+            flags.append({"level": "review", "text": f"Camera monitoring stopped the {name}: {record.get('proctor_reason') or 'repeated warnings'}"})
+        elif int(record.get("proctor_warnings") or 0) > 0:
+            flags.append({"level": "review", "text": f"Camera monitoring raised {record['proctor_warnings']} warning(s) during the {name}."})
     started, completed = test.get("started_at"), test.get("completed_at")
     card = test.get("scorecard") or {}
     if started and completed and card.get("total"):

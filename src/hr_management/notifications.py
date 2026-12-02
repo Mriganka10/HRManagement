@@ -86,6 +86,13 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
          "Our HR team is reviewing your results and will share the <b>next steps</b> with you soon."),
         "View your application", "/careers",
     ),
+    "interview_received": (
+        "Thank you for attending the {role} interview",
+        "Thank you for attending the interview, {name}!",
+        ("We have received your answers for the <b>{role}</b> interview.",
+         "Our hiring team is reviewing them personally and will email you the outcome soon. You do not need to do anything now."),
+        "View your application", "/careers",
+    ),
     "interview_rejection": (
         "Update on your {role} application at {company}",
         "Thank you for attending the interview, {name}.",
@@ -256,6 +263,13 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "شكرًا لحضورك المقابلة يا {name}!",
         ("اجتزت جولة المقابلة لوظيفة <b>{role}</b> بدرجة <b>{score}</b>.",
          "يراجع فريق الموارد البشرية نتائجك وسيشاركك <b>الخطوات التالية</b> قريبًا."),
+        "عرض طلبك",
+    ),
+    "interview_received": (
+        "شكرًا لحضورك مقابلة وظيفة {role}",
+        "شكرًا لحضورك المقابلة يا {name}!",
+        ("استلمنا إجاباتك في مقابلة وظيفة <b>{role}</b>.",
+         "يراجعها فريق التوظيف بنفسه وسيرسل إليك النتيجة عبر البريد الإلكتروني قريبًا. لا يلزمك فعل أي شيء الآن."),
         "عرض طلبك",
     ),
     "interview_rejection": (

@@ -1,6 +1,6 @@
 # Recruitment (AI-powered)
 
-The agent runs the whole funnel without manual steps. HR sets up openings, watches the board, and steps in only where they choose to (`HRM_AUTO_SELECT=false`).
+The agent runs the funnel: it reads and scores resumes, runs the mock test and the interview, and emails candidates. HR sets up openings, watches the board, **reviews every interview that is below the mark or flagged** (nobody is rejected on an interview score alone), and can make the final selection themselves (`HRM_AUTO_SELECT=false`).
 
 ## 1. Job openings
 
@@ -20,59 +20,90 @@ Experience: 2+ years in a similar role.
 * Closing an opening hides it from the careers page. Existing applications continue.
 * On the very first start, openings are seeded from `catalog/roles.json`.
 
-## 2. Resume screen: AI resume intelligence and the compatibility engine
+## 2. Resume screen: reading the resume and the employer fit score
 
-`services/screening.py`, using `engines/ats.py`.
+`services/screening.py`, using `engines/ats.py`, `engines/ats_employer.py` and `engines/ocr.py`.
 
-* **Upload checks**: PDF, DOCX, TXT or MD up to `HRM_MAX_UPLOAD_MB`. The file's bytes are checked (`%PDF`, `PK`), not just its extension. One application per role per email.
-* **Extraction**: the resume parser recovers sections (contact, summary, experience, projects, education, skills, certifications), canonical skills and likely roles. This also feeds the onboarding prefill.
-* **Score (0–100)**, compared against the opening:
+* **Upload checks**: PDF, DOCX, TXT, MD, or a scan/photo (JPG, PNG) up to `HRM_MAX_UPLOAD_MB`. The file's bytes are checked (`%PDF`, `PK`, JPEG/PNG signatures), not just its extension. One application per role per email.
+* **Reading the file** (the report says how it was read: `text`, `columns` or `ocr`):
+  - **Two-column PDFs** are detected from the position of every character and read column by column, so the left sidebar (skills, education) is not interleaved with the right column (experience).
+  - **Scanned PDFs and photos** are read with text recognition (OCR): Tesseract on the server by default, or Amazon Textract (`HRM_OCR=textract`). Up to `HRM_OCR_MAX_PAGES` pages (default 4). Nothing is stored except the original file.
+  - **Missing headings / lost line breaks**: when a resume has no recognisable Experience or Projects heading, the sections are rebuilt from the content itself (date ranges, job lines, bullets), so a good candidate is not rejected because of formatting.
+* **Extraction**: sections (contact, summary, experience, projects, education, skills, certifications), canonical skills and likely roles. This also feeds the onboarding prefill.
+* **Employer fit score (0–100)**, compared against the opening (`HRM_ATS_SCORING=employer`, the default). The same four categories the ATS engine measures, with weights for a hiring decision:
 
-| Category | Max points | What it measures |
+| Category | Employer fit | Job-seeker ATS (`HRM_ATS_SCORING=ats`) | What it measures |
+|---|---|---|---|
+| Skills & keywords | 40 | 30 | Coverage of the role's required skills and job-description keywords |
+| Experience & projects | 45 | 35 | Relevant work, quantified impact, years versus the minimum |
+| Structure | 10 | 20 | Contact details, standard sections, parseability |
+| Writing quality | 5 | 15 | Action verbs, clarity, length |
+
+  The format-based ATS score is still kept in the report as feedback for the candidate.
+
+  Measured on the same Backend Developer resume:
+
+| Same content, formatted as | Employer fit | Old ATS score |
 |---|---|---|
-| Structure | 18 | Contact details, standard sections, parseability |
-| Skills & keywords | 32 | Coverage of the role's required skills and job-description keywords |
-| Experience & projects | 35 | Evidence of relevant work, quantified impact, seniority versus minimum years |
-| Writing quality | 15 | Action verbs, clarity, length |
+| Normal resume | 80 | 83 |
+| Section headings removed | 75 | 39 |
+| One paragraph (line breaks lost) | 80 | 34 |
+| Two-column PDF / scanned PDF / phone photo | 80 / 80 / 80 | could not be read |
+| Weak resume + pasted keyword list | 34 | 40 |
 
-* `ats_score >= HRM_ATS_PASS_SCORE` (75): the candidate moves to `test_pending` and gets the **mock test invite** email.
-* Below the mark: `ats_rejected` and a polite **rejection** email.
+* `score >= ` the resume pass mark (75, or the calibrated value, see section 9): `test_pending` and the **mock test invite** email.
+* Below the mark: `ats_rejected` and a polite **rejection** email with the main reason.
 * The candidate sees the breakdown, the skills found, the skills missing and how to improve.
-
-Why the score is stricter than in Job-Hunting-Agent: there, the candidate compares the resume with their *own* skills. Here it is compared with the *employer's* requirements, which is the right test for shortlisting.
 
 ## 3. AI written assessment (mock test)
 
 `services/assessment.py`, using `engines/mock_test.py`.
 
-* **Questions**: role-specific MCQs chosen by topic relevance from the role's skills and description (Python, SQL, React, DSA, cloud, testing, BI and more), plus aptitude, reasoning and verbal questions.
-  - Non-technical roles get aptitude, reasoning and verbal questions when the matched topics run out, not coding questions.
+* **Questions**: role-specific MCQs chosen by topic relevance from the role's skills and description, plus aptitude, reasoning and verbal questions.
+  - The bank has **489 multiple-choice questions in 32 topics** (it had 265 in 26), plus the aptitude and code-reading banks. Every topic that had fewer than ten questions was deepened.
+  - **Non-technical roles** now get real role knowledge: HR recruitment, HR operations, sales, finance and accounting, Indian taxation and business analysis.
   - With an LLM key, missing skills get freshly generated questions.
-* **Timer**:
-  - Kept on the server from `started_at`. Answers are autosaved.
-  - After the deadline plus grace, only the autosaved answers count.
-  - The test is closed automatically the next time the candidate opens the portal.
-* **Integrity**:
-  - The answer key never reaches the browser, and correct answers are never revealed.
-  - Tab switches and copy attempts are counted.
-* **Pass**: at least 70% means `interview_pending` and the interview invite email. Below that, `test_rejected` and a rejection email.
+* **No repeats**: every question served is logged (`test_question_log`). A candidate never gets a question they saw in an earlier test while the bank has others, and the least-served questions are picked first, so answers shared between candidates are worth little.
+* **Timer**: kept on the server from `started_at`; answers are autosaved; after the deadline plus grace only the autosaved answers count.
+* **Integrity**: the answer key never reaches the browser; tab switches and copy attempts are counted; **camera monitoring** (section 6).
+* **Pass**: at least the test pass mark (70%) means `interview_pending` and the interview invite email. Below that, `test_rejected` and a rejection email.
 
-## 4. AI interviewer
+## 4. AI interviewer and how answers are judged
 
-`services/interview.py`, using `engines/interview_*`.
+`services/interview.py`, using `engines/interview_judge.py`, `interview_keypoints.py`, `interview_role_bank.py`, `interview_job_context.py`.
 
-* **Questions** come from the role, its skills and the candidate's level (from years of experience). The mix covers behavioural, technical, problem-solving and situational questions. Technical roles add **coding problems** with an editor.
-* **Answering**:
-  - The interviewer reads each question aloud (browser speech synthesis).
-  - The candidate types or **speaks** the answer (speech recognition in Chrome or Edge).
-  - Answers are autosaved after every question.
-* **Scoring**: the evidence-based evaluator produces a rubric (communication, technical accuracy, confidence, problem solving) and an overall score. With an LLM key, an AI review is blended in.
-  - Repeated, vague or off-topic answers score low.
-  - Code is reviewed statically and never executed. Results reported by the browser are ignored.
-* **Pass**: at least 75 leads to:
-  - `selected` plus the **selection and onboarding** email when `HRM_AUTO_SELECT=true`;
-  - otherwise `interview_passed` plus a **thank-you, next steps soon** email, and HR decides.
-* **Fail**: `interview_rejected` and a rejection email.
+* **Questions** come from the opening, its skills and the candidate's level (from years of experience):
+  - **Job-fit questions** quote the opening itself (its responsibilities, skills, experience level).
+  - Technical roles get technical, design and troubleshooting questions and **coding problems** (section 4a).
+  - **Non-technical roles** (HR, sales, finance, business analysis) get role-knowledge questions instead of system design and code.
+* **Answering**: the interviewer reads each question aloud; the candidate types or speaks the answer; answers are autosaved.
+* **Scoring against model key points**. Every question has the points a strong answer must make, like an interviewer's scoring guide:
+  - technical questions have their own key points (what a correct answer contains);
+  - behavioural and situational questions use their topic's guide (a specific situation, the candidate's own actions, a measured result, the reasoning, what they learned).
+* **Who judges**:
+  - **AI judge (main judge when `HRM_LLM_API_KEY` is set)**: one call reviews every answer against its key points and returns which points were made, any factual errors and a score. Answer score = **80% AI + 20% key-point rules**.
+  - **Key-point rules (always run)**: coverage of the key points plus a small share for clarity. Off-topic answers, very short answers, reused answers and generic answers with no specific detail (no project, tool, date or number) are capped low.
+  - Measured: a correct, concrete answer to a Spark question scores 85+; a fluent buzzword answer ("I led the architecture… best practices… trade-offs… delivered value") scores 20–40.
+* **HR review instead of automatic rejection** (`HRM_INTERVIEW_REVIEW=flagged`, the default). The interview goes to `interview_review` and the candidate gets a "thank you, we are reviewing" email when any of these is true:
+  - the score is below the interview pass mark;
+  - the AI judge and the rules disagree by 25 points or more;
+  - some code could not be executed;
+  - camera monitoring raised warnings or stopped the interview; 3+ tab switches or pastes;
+  - `HRM_INTERVIEW_REQUIRE_AI=true` (default in production) and the AI judge was not available.
+
+  HR opens the candidate, reads every answer with the key points it made or missed (and the AI's reasons, factual errors and hidden-test results), then **Clear interview** (normal pass route) or **Reject** (rejection email). The reason is kept in the audit log. Nobody is rejected on an interview score alone.
+* **Pass with no flags**: `selected` plus the selection email when `HRM_AUTO_SELECT=true`; otherwise `interview_passed` and HR decides.
+
+### 4a. Coding problems: run against hidden tests
+
+`engines/code_runner.py`, `engines/sandbox.py`, `engines/coding_tests.py`.
+
+* The candidate sees the problem and examples, and can press **Run sample tests** (the first two cases).
+* On submit, the server runs the **hidden suite**: every hand-written case, six random cases and one **large input** that an O(n²) or exponential solution cannot finish in time. SQL answers also run on a second, different data set, so a query that hard-codes the visible answer fails.
+* Expected answers never leave the server: the sandbox returns only the program's outputs, and the portal compares them.
+* Languages run: **Python, JavaScript and SQL**. Java and C++ answers are reviewed by the AI judge and flagged for HR (not executed).
+* Coding answer score: **70% hidden tests + 30% AI code review** (without AI: 85% tests + 15% static review).
+* Sandbox: separate process per run, empty environment, CPU/memory/file-size limits, no new processes, no network or file access (Python audit hook; Node permission model and an empty context), 2 s per case and an early stop after two time-outs. On AWS it runs in the **code-runner sidecar** container (`HRM_CODE_RUNNER=service`): no secrets, read-only file system, no Linux capabilities.
 
 ## 5. Competency scorecard, SWOT and benchmarking
 
@@ -89,12 +120,22 @@ Why the score is stricter than in Job-Hunting-Agent: there, the candidate compar
 * **SWOT**: competencies scoring 75 or more are strengths and those under 55 are development areas. Topic results add detail. Missing skills become opportunities (training). Below-minimum experience and integrity signals become concerns.
 * **Benchmarking** (**HR → Benchmarking**): every candidate for a role who reached the test, ranked by overall score. Each competency is coloured against the role average.
 
-## 6. Interview integrity monitoring
+## 6. Camera monitoring and integrity flags
 
-These are flags for human review and never automatic rejections:
+`services/proctor.py` and `static/js/proctor.js` (ported from Job-Hunting-Agent). On by default (`HRM_PROCTORING=camera`).
+
+* Before the test or interview starts, the candidate turns on the camera and microphone and passes a face and lighting check; the assessment runs fullscreen. The server refuses to start an assessment without it.
+* During the assessment an on-device face detector checks every ~1.2 s for: no face, more than one face, face too far or partly out of view, poor lighting, a phone or second screen in view, the camera or microphone stopping, leaving the tab and leaving fullscreen.
+* **No video or audio leaves the candidate's device.** Only the type of event (for example `multiple_faces`) is sent and stored.
+* The page sends a heartbeat every 10 s; if none arrives for 60 s, monitoring is marked lost.
+* Repeated frames of one problem count as one incident (10 s window). The `HRM_PROCTOR_TERMINATE_AFTER`-th warning (default 3) ends the assessment: it is graded on the answers saved so far and flagged. An interview stopped this way always goes to HR review.
+* HR sees every event with its time under **Camera** in the candidate drawer.
+* Production serves the detector files from the portal itself (`/proctor-assets/`, downloaded and hash-checked when the Docker image is built), so assessments do not depend on a public CDN.
+
+Other flags for human review (never automatic rejections):
 * 3 or more tab switches in the test or interview
 * copy attempts in the test
-* 2 or more pasted interview answers
+* 3 or more pasted interview answers
 * a test closed by the timer
 * a very fast high score: under 8 seconds per question with 80% or more
 
@@ -120,13 +161,25 @@ These are flags for human review and never automatic rejections:
 5. **Send to Operation Heads.** Tick candidates in the Selected box, enter the Operation Heads' emails (remembered per opening) and an optional note. They receive one email with a score table and every resume attached; the cards show when and to whom they were sent.
 6. **Onboarding** then continues from the onboarding list (see `ONBOARDING.md`).
 
+## 9. Calibration of the pass marks (HR → Calibration)
+
+`services/calibration.py`. The defaults (resume 75, test 70%, interview 75) are starting points, not facts about Kairoz.
+
+1. Choose an opening and **upload 30–50 resumes of past applicants** for that kind of role. Mark each one **Good hire** (hired and did well, or would have been hired) or **Not suitable**. Each resume is scored exactly as a new applicant would be.
+2. Candidates who went through this portal and got a **human** decision (selected/hired = good, "not selected" by HR = not suitable) are added automatically, with their resume, test and interview scores. Machine rejections are left out, because they would only teach the scorer to agree with itself.
+3. For each stage the page shows how well the score separates the two groups (**AUC**: 0.5 is a coin toss, 0.7+ is useful, 1.0 is perfect), where every good hire and unsuitable candidate falls on the 0–100 line, and for every possible mark how many good hires it keeps and how many unsuitable candidates it screens out.
+4. The **suggested mark** is the highest one that still keeps at least 90% of the good hires. It needs at least 10 examples in each group.
+5. An **HR administrator** applies it to this opening or to all openings. It takes effect from the next decision; candidates already decided are not changed. Every change is in the audit log and can be reset to the default.
+
+`python -m hr_management ats-benchmark` checks the scoring engine itself against 60 built-in reference resumes (10 role families × 6 quality levels).
+
 ## Emails sent by the agent
 
 | Outcome | Email kind |
 |---|---|
 | ATS pass / fail | `test_invite` / `ats_rejection` |
 | Test pass / fail | `interview_invite` / `test_rejection` |
-| Interview pass (auto) / pass (manual) / fail | `selected` / `interview_thanks` / `interview_rejection` |
+| Interview pass (auto) / pass (manual) / sent to HR review / rejected after review | `selected` / `interview_thanks` / `interview_received` / `interview_rejection` |
 | HR decision | `selected` / `not_selected` |
 | Onboarding submitted | `welcome_credentials` |
 | Resume drive: cleared every round | `drive_selected` |

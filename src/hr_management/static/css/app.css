@@ -632,3 +632,50 @@ dialog.checkin-dialog { width: min(640px, 96vw); }
 .ci-photo { width: 44px; height: 33px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); vertical-align: middle; }
 .face-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .face-photos img { width: 100%; border-radius: 10px; border: 1px solid var(--line); }
+
+/* Camera monitoring (mock test and interview) */
+.proctor-dialog[hidden] { display: none !important; }
+.proctor-dialog { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: rgba(6, 30, 31, .86); }
+.proctor-dialog section { width: min(520px, 100%); padding: 26px; border-radius: 16px; background: #fff; border-top: 6px solid var(--amber, #e0a030); box-shadow: 0 25px 70px rgba(0,0,0,.35); }
+.proctor-dialog h2 { margin: 0 0 8px; }
+.proctor-dialog p { line-height: 1.55; }
+.cam-check { display: grid; gap: 14px; max-width: 680px; margin: 0 auto; }
+.proctor-video { width: 100%; max-height: 300px; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); background: #0b2e30; border-radius: 14px; }
+.cam-rules { margin: 0; padding-inline-start: 20px; display: grid; gap: 4px; color: var(--ink-2, #3d4f4f); }
+.cam-status { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--canvas); font-weight: 600; }
+.proctor-pip { position: fixed; inset-inline-end: 16px; bottom: 16px; width: 150px; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1);
+  border-radius: 12px; border: 3px solid #fff; box-shadow: 0 8px 24px rgba(0,0,0,.3); z-index: 60; background: #0b2e30; }
+/* Interview: sample test results */
+.run-result:empty { display: none; }
+.run-result { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--canvas); }
+.run-result p { margin: 0 0 6px; }
+.run-cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.run-cases li.ok b { color: #0e7351; }
+.run-cases li.no b { color: #a83a36; }
+/* HR: interview evidence */
+.iv-evidence { display: grid; gap: 12px; margin-top: 12px; }
+.iv-answer { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.iv-answer header { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.iv-answer header > span { white-space: nowrap; display: grid; justify-items: end; gap: 2px; }
+.iv-answer .answer { margin: 0; white-space: pre-wrap; background: var(--canvas); padding: 8px 10px; border-radius: 8px; }
+.kp-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; font-size: .9rem; }
+.kp-list li.made span { color: #0e7351; font-weight: 800; }
+.kp-list li.partly span { color: #8a5d10; font-weight: 800; }
+.kp-list li.missed { color: var(--ink-3, #7a8a8a); }
+.kp-list li.missed span { color: #a83a36; font-weight: 800; }
+.ai-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--brand-soft); font-size: .92rem; }
+.ai-note.no { background: var(--coral-soft); }
+.monitor-events { margin: 6px 0 0; padding-inline-start: 18px; font-size: .9rem; }
+/* HR: calibration */
+.cal-stage { display: grid; gap: 8px; align-content: start; }
+.cal-strip { direction: ltr; position: relative; height: 54px; margin: 18px 6px 6px; border-bottom: 2px solid var(--line); }
+.cal-strip i { position: absolute; bottom: 4px; width: 10px; height: 10px; border-radius: 50%; transform: translateX(-50%); opacity: .8; }
+.cal-strip i.g { background: #1a9e6f; bottom: 18px; }
+.cal-strip i.b { background: #d4524d; }
+.cal-strip .mark { position: absolute; top: -14px; bottom: -4px; width: 2px; background: var(--ink, #133); }
+.cal-strip .mark.rec { background: var(--brand); }
+.cal-strip .mark span { position: absolute; top: -4px; inset-inline-start: 4px; font-size: .72rem; white-space: nowrap; font-weight: 700; }
+.cal-strip .mark.rec span { top: 10px; color: var(--brand-deep); }
+.cal-stage .kv { grid-template-columns: 1fr; gap: 2px 0; }
+.cal-stage .kv dd { margin-bottom: 6px; }
+.cal-strip .mark.rec span { inset-inline-start: auto; inset-inline-end: 4px; }

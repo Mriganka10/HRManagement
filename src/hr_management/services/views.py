@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .. import db, pipeline
 from ..roles import get_role
-from . import assessment, evaluation, interview
+from . import assessment, evaluation, interview, proctor
 
 
 def _ats_summary(report: dict | None) -> dict | None:
@@ -12,7 +12,7 @@ def _ats_summary(report: dict | None) -> dict | None:
     return {
         key: report.get(key)
         for key in ("score", "score_breakdown", "strengths", "improvements", "matched_keywords", "missing_keywords",
-                    "role_profile", "confidence_label", "score_range")
+                    "role_profile", "confidence_label", "score_range", "extraction", "ats_format_score", "scoring", "sections_recovered")
     }
 
 
@@ -27,7 +27,7 @@ def candidate_application(app: dict) -> dict:
         "full_name": app["full_name"],
         "source": app.get("source") or "portal",
         "stage": pipeline.stage_view(app["stage"], app.get("source")),
-        "thresholds": pipeline.thresholds(),
+        "thresholds": pipeline.thresholds(app["role_key"]),
         "created_at": app["created_at"],
         "updated_at": app["updated_at"],
         "resume_name": app["resume_name"],
@@ -78,6 +78,26 @@ def hr_row(app: dict) -> dict:
     }
 
 
+def _interview_review(iv: dict) -> dict | None:
+    """Per-question evidence for HR: answer, key points (made/missed), AI reason, test results."""
+    report = iv.get("report") or {}
+    answers = report.get("answers") or []
+    if not answers:
+        return None
+    return {
+        "mode": report.get("evaluation_mode") or "",
+        "rules_score": report.get("rules_score"), "ai_score": report.get("ai_score"),
+        "ai_summary": report.get("ai_summary") or "",
+        "reasons": report.get("review_reasons") or [],
+        "answers": [{
+            "question": a.get("question"), "category": a.get("category"), "answer": a.get("answer"), "answer_type": a.get("answer_type"),
+            "code_language": a.get("code_language"), "score": a.get("score"), "rules_score": a.get("rules_score"), "ai_score": a.get("ai_score"),
+            "key_points": a.get("key_points") or [], "ai_reason": a.get("ai_reason") or "", "factual_errors": a.get("factual_errors") or [],
+            "notes": a.get("improvements") or [], "test_results": a.get("test_results"), "model_solution": a.get("model_solution") or "",
+        } for a in answers],
+    }
+
+
 def hr_detail(app: dict) -> dict:
     test = db.mock_test_for_application(app["id"]) or {}
     iv = db.interview_for_application(app["id"]) or {}
@@ -91,15 +111,19 @@ def hr_detail(app: dict) -> dict:
         **hr_row(app),
         "resume_name": app["resume_name"],
         "ats_report": app.get("ats_report"),
+        "thresholds": pipeline.thresholds(app["role_key"]),
         "test": {
             "status": test.get("status"), "percent": test.get("percent"), "started_at": test.get("started_at"),
             "completed_at": test.get("completed_at"), "integrity": test.get("integrity"),
             "scorecard": {k: v for k, v in (test.get("scorecard") or {}).items() if k != "review"},
+            "monitoring": proctor.summary(app["id"], "mock_test"),
         } if test else None,
         "interview": {
             "status": iv.get("status"), "score": iv.get("score"), "started_at": iv.get("started_at"),
             "completed_at": iv.get("completed_at"), "integrity": iv.get("integrity"),
             "report": {k: v for k, v in (iv.get("report") or {}).items() if k != "answers"}, "transcript": transcript,
+            "review": _interview_review(iv),
+            "monitoring": proctor.summary(app["id"], "mock_interview"),
         } if iv else None,
         "events": db.events_for_application(app["id"]),
         "emails": db.emails(app["id"]),

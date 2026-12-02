@@ -28,13 +28,16 @@ Requires a candidate session (email code). Every call checks the application bel
 | POST | `/api/applications` | Apply |
 | GET | `/api/applications/{application_id}` | Application Detail |
 | POST | `/api/applications/{application_id}/interview/autosave` | Interview Autosave |
-| POST | `/api/applications/{application_id}/interview/complete` | Interview Complete |
-| POST | `/api/applications/{application_id}/interview/start` | Interview Start |
+| POST | `/api/applications/{application_id}/interview/complete` | Interview Complete (scores it; low or flagged interviews go to HR review) |
+| POST | `/api/applications/{application_id}/interview/run` | `{question_id, code}` – run the sample tests of a coding question on the server (rate-limited) |
+| POST | `/api/applications/{application_id}/proctor/heartbeat` | `{kind}` – camera monitoring is alive (every 10 s) |
+| POST | `/api/applications/{application_id}/proctor/event` | `{kind, signal, event_id}` – a monitoring warning (no video or audio is sent) |
+| POST | `/api/applications/{application_id}/interview/start` | Interview Start `{proctor_ready}` (required when camera monitoring is on) |
 | GET | `/api/applications/{application_id}/onboarding` | Onboarding Form |
 | POST | `/api/applications/{application_id}/onboarding/save` | Onboarding Save |
 | POST | `/api/applications/{application_id}/onboarding/submit` | Onboarding Submit |
 | POST | `/api/applications/{application_id}/test/autosave` | Test Autosave |
-| POST | `/api/applications/{application_id}/test/start` | Test Start |
+| POST | `/api/applications/{application_id}/test/start` | Test Start `{proctor_ready}` (required when camera monitoring is on) |
 | POST | `/api/applications/{application_id}/test/submit` | Test Submit |
 | GET | `/api/roles` | Roles |
 
@@ -90,6 +93,13 @@ Requires an HR session.
 |---|---|---|
 | GET | `/api/hr/recruitment/applications/{application_id}` | Detail |
 | POST | `/api/hr/recruitment/applications/{application_id}/decision` | Decision |
+| POST | `/api/hr/recruitment/applications/{application_id}/interview-review` | `{clear, note}` – clear or reject an interview under HR review |
+| GET | `/api/hr/recruitment/calibration/{role_key}` | Calibration: samples, AUC, suggested and current pass marks per stage |
+| POST | `/api/hr/recruitment/calibration/{role_key}/upload` | Upload past applicants' resumes (multipart `files`) |
+| PATCH | `/api/hr/recruitment/calibration/samples/{sample_id}` | `{outcome: "good" \| "bad" \| ""}` |
+| DELETE | `/api/hr/recruitment/calibration/samples/{sample_id}` | Remove a past applicant |
+| POST | `/api/hr/recruitment/calibration/{role_key}/rescore` | Score every past applicant again |
+| POST | `/api/hr/recruitment/calibration/{role_key}/pass-mark` | `{stage, value, scope: "opening" \| "all"}` or `{stage, reset: true, scope}` – HR administrators only |
 | GET | `/api/hr/recruitment/applications/{application_id}/resume` | Resume |
 | GET | `/api/hr/recruitment/benchmark/{role_key}` | Benchmark |
 | GET | `/api/hr/recruitment/emails` | Email Log |
@@ -202,6 +212,9 @@ Requires an HR session (`hr` or `hr_admin`). Creating/resetting administrators r
 |---|---|---|
 | GET | `/health` | Load-balancer health check (also checks the database) |
 | GET | `/`, `/careers/login`, `/careers`, `/login`, `/password`, `/hr`, `/me` | HTML pages (redirect to the right page for the signed-in user) |
+| GET | `/proctor-assets/{path}` | Self-hosted camera-monitoring files (MediaPipe), when installed |
+
+The code-runner service (`python -m hr_management code-runner`) has its own two routes, used only by the portal: `GET /health` and `POST /run` (header `X-Runner-Token`).
 
 ## Examples
 

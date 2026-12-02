@@ -85,15 +85,21 @@ python -m hr_management download-face-models   # ~39 MB; otherwise downloaded on
 
 Open the portal at **http://localhost:8000** (not 127.0.0.1) so the browser allows the camera, location and fingerprint. See [CHECK_IN.md](CHECK_IN.md).
 
+### Hiring: camera monitoring, scanned resumes, interview code (optional)
+
+* **Camera monitoring** (mock test and interview) is on by default. It needs a webcam, a microphone and `http://localhost:8000`. The browser loads the detector from a public CDN; to serve it locally instead, run `python -m hr_management download-proctor-assets` once. With no webcam, set `HRM_PROCTORING=off` in `.env`.
+* **Scanned resumes and photos** need Tesseract: `sudo apt install tesseract-ocr` (Linux), `brew install tesseract` (macOS), or the Windows installer from the UB Mannheim Tesseract page (then set `HRM_TESSERACT_BINARY` to the full path of `tesseract.exe` if it is not on PATH). Without it, scans are refused with a clear message.
+* **Interview code** runs locally in a sandbox (`HRM_CODE_RUNNER=local`). Python and SQL always work; JavaScript needs Node.js 20+ on PATH. Process limits apply on Linux and macOS; Windows runs the same checks with only the time limit.
+
 ## 5. Walk through the whole flow
 
 1. **Careers**
    - Click **Careers** and sign in with any email (the code is shown on screen).
-   - Apply for **Backend Developer** with `samples/strong_resume_backend_developer.txt` and 4 years of experience. It scores about 83, which passes the ATS screen.
-2. **Mock test**: take it and submit. Each email appears in the terminal.
-3. **Interview**: answer each question with a distinct, specific example (situation, action, result).
-   - Repeated or vague answers score low, which is the correct behaviour.
-   - To rehearse the onboarding part, temporarily set `HRM_INTERVIEW_PASS_SCORE=60`.
+   - Apply for **Backend Developer** with `samples/strong_resume_backend_developer.txt` and 4 years of experience. It scores about 80, which passes the resume screen. `samples/resume_two_column.pdf` and `samples/resume_scanned.pdf` show the two-column and OCR reading.
+2. **Mock test**: pass the camera check, take the test and submit. Each email appears in the terminal.
+3. **Interview**: answer each question with a distinct, specific example (situation, action, result). On a coding question, press **Run sample tests**.
+   - Repeated, vague or generic answers score low, which is the correct behaviour.
+   - A score below 75 (or any flag) puts the interview **under HR review**: sign in as HR, open the candidate and click **Clear interview** to continue to selection.
 4. **Selected**: click **Complete onboarding**.
    - Skills, education, experience, phone, LinkedIn and certifications are already filled in from the resume.
    - Add your date of birth, emergency contact, PAN (`ABCDE1234F`) and bank details (`123456789012`, `HDFC0001234`), then submit.

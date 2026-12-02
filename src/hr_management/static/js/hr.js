@@ -10,7 +10,7 @@
     { title: 'Resume screen', stages: ['screening', 'ats_rejected'] },
     { title: 'Mock test', stages: ['test_pending', 'test_in_progress', 'test_rejected'] },
     { title: 'Interview', stages: ['interview_pending', 'interview_in_progress', 'interview_rejected'] },
-    { title: 'Decision', stages: ['interview_passed', 'not_selected'] },
+    { title: 'Decision', stages: ['interview_review', 'interview_passed', 'not_selected'] },
     { title: 'Selected & hired', stages: ['selected', 'hired'] },
   ];
 
@@ -24,6 +24,7 @@
       { group: 'Recruitment', items: [
         { path: '/recruitment', label: 'Hiring pipeline', icon: 'funnel', count: p.awaiting_decision },
         { path: '/openings', label: 'Job openings', icon: 'briefcase' }, { path: '/benchmark', label: 'Benchmarking', icon: 'chart' },
+        { path: '/calibration', label: 'Calibration', icon: 'spark' },
         { path: '/onboarding', label: 'Onboarding', icon: 'onboard', count: p.onboarding }] },
       { group: 'People', items: [
         { path: '/employees', label: 'Employees', icon: 'users' }, { path: '/leave', label: 'Leave', icon: 'calendar', count: p.leave_hr },
@@ -41,6 +42,7 @@
       { path: '/', view: dashboard }, { path: '/recruitment', view: recruitment }, { path: '/recruitment/drive', view: resumeDrive },
       { path: '/recruitment/drive/:role', view: resumeDrive }, { path: '/recruitment/:id', view: recruitment },
       { path: '/openings', view: openings }, { path: '/benchmark', view: benchmark }, { path: '/onboarding', view: onboarding },
+      { path: '/calibration', view: calibrationPage },
       { path: '/employees', view: employees }, { path: '/employees/:id', view: employee }, { path: '/leave', view: leave },
       { path: '/attendance', view: attendance }, { path: '/payroll', view: payroll }, { path: '/requests', view: requests },
       { path: '/requests/:id', view: requestDetail }, { path: '/policies', view: policies }, { path: '/talent', view: talent },
@@ -128,7 +130,7 @@
       document.querySelectorAll('.cand').forEach((b) => b.addEventListener('click', () => candidate(Number(b.dataset.id))));
     };
     view('Hiring pipeline', '/recruitment', `${recruitTabs('board')}
-      <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)}, mock test ${fmt(t.test)}%, interview ${fmt(t.interview)}. The agent screens, tests, interviews and emails candidates automatically.</p>
+      <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)}, mock test ${fmt(t.test)}%, interview ${fmt(t.interview)} (<a href="#/calibration">calibrate</a>). The agent screens, tests and interviews candidates; interviews below the mark or with a flag wait for your review.</p>
         <div class="toolbar"><select class="input" id="role-filter">${options(d.roles, pipelineRole, { valueKey: 'key', labelKey: 'title', blank: 'All roles' })}</select>
           <input class="input" type="search" id="cand-search" placeholder="Search candidates"></div></div>
       <div class="board" id="board"></div>`);
@@ -188,9 +190,9 @@
               <header><b>Portal resume folder</b>${pill('ok', 'Always available')}</header>
               <p class="faint small" style="margin:0">Stored in: <b>${esc(d.portal_folder.location)}</b></p>
               <p class="small" style="margin:0">${d.portal_folder.files} file(s) · ${d.portal_folder.bytes >= 1048576 ? `${(d.portal_folder.bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(d.portal_folder.bytes / 1024)} KB`}</p>
-              <div class="drop" id="drive-drop"><input type="file" id="drive-files" multiple accept=".pdf,.docx,.txt,.md" hidden>
+              <div class="drop" id="drive-drop"><input type="file" id="drive-files" multiple accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden>
                 <input type="file" id="drive-folder" webkitdirectory multiple hidden>
-                <b>Drop resumes or a whole folder here</b><div class="faint small">PDF, DOCX, TXT or MD – up to ${esc(String(d.max_upload_mb || 5))} MB each. The same file is never added twice.</div>
+                <b>Drop resumes or a whole folder here</b><div class="faint small">PDF, DOCX, TXT, MD, or scans and photos (JPG/PNG) – up to ${esc(String(d.max_upload_mb || 5))} MB each. The same file is never added twice.</div>
                 <div class="row" style="justify-content:center;margin-top:8px"><button type="button" class="btn small" id="pick-files">Choose files</button><button type="button" class="btn ghost small" id="pick-folder">Choose a folder</button></div>
                 <div class="faint small" id="drive-progress" aria-live="polite"></div></div>
             </section>
@@ -221,13 +223,13 @@
       const input = document.getElementById('drive-files');
       const folderInput = document.getElementById('drive-folder');
       const progress = document.getElementById('drive-progress');
-      const RESUME = /\.(pdf|docx|txt|md)$/i;
+      const RESUME = /\.(pdf|docx|txt|md|png|jpe?g)$/i;
       // Upload in small batches so a folder of hundreds of resumes goes through reliably.
       const upload = async (list) => {
         const all = [...list];
         const files = all.filter((f) => RESUME.test(f.name));
         const ignored = all.length - files.length;
-        if (!files.length) { toast(ignored ? 'No PDF, DOCX, TXT or MD resumes in what you chose.' : 'Nothing to upload.', 'error'); return; }
+        if (!files.length) { toast(ignored ? 'No PDF, DOCX, TXT, MD, JPG or PNG resumes in what you chose.' : 'Nothing to upload.', 'error'); return; }
         drop.classList.add('over');
         let added = 0; let done = 0; const skipped = []; const errors = [];
         try {
@@ -327,10 +329,51 @@
     const ev = app.evaluation;
     const iv = app.interview;
     const test = app.test;
-    const integ = (i) => (i ? Object.entries(i).filter(([, v]) => v).map(([k, v]) => `${label(k)}: ${v === true ? 'yes' : v}`).join(', ') || 'No flags' : '–');
+    const integ = (i) => (i ? Object.entries(i).filter(([k, v]) => v && !k.startsWith('proctor_')).map(([k, v]) => `${label(k)}: ${v === true ? 'yes' : v}`).join(', ') || 'No flags' : '–');
+    const monitoring = (m) => (!m || !m.monitored ? '<span class="faint">Camera monitoring was off.</span>'
+      : `${pill(m.status === 'terminated' ? 'no' : m.warnings ? 'wait' : 'ok', m.status === 'terminated' ? 'Stopped by monitoring' : `${m.warnings} warning(s)`)}
+         ${m.reason ? `<span class="faint">${esc(m.reason)}</span>` : ''}
+         ${(m.events || []).length ? `<ul class="monitor-events">${m.events.map((e) => `<li>${time(e.at)} – ${esc(e.label)}${e.action === 'duplicate' ? ' <span class="faint">(same incident)</span>' : ''}</li>`).join('')}</ul>` : ''}`);
+    const review = iv && iv.review;
+    const mark = (p) => {
+      const ai = p.ai;
+      const made = ai ? ai === 'made' : p.rules;
+      const cls = ai === 'partly' ? 'partly' : made ? 'made' : 'missed';
+      const icon = cls === 'made' ? '✓' : cls === 'partly' ? '◐' : '✕';
+      const by = ai ? `AI: ${ai}${p.rules ? ', rules: found' : ', rules: not found'}` : (p.rules ? 'found by rules' : 'not found by rules');
+      return `<li class="${cls}" title="${esc(by)}"><span aria-hidden="true">${icon}</span> ${esc(p.point)}</li>`;
+    };
+    // The same error on many hidden tests (e.g. a renamed function) is shown once.
+    const groupFailures = (list) => list.reduce((out, f) => {
+      const same = out.find((x) => x.error === f.error);
+      if (same) { same.n += 1; if (!same.kind.includes(f.kind)) same.kind += `, ${f.kind}`; } else out.push({ kind: f.kind, error: f.error, n: 1 });
+      return out;
+    }, []);
+    const tests = (t) => {
+      if (!t) return '';
+      if (!t.executed) return `<p class="faint">Code not executed: ${esc(t.reason || '')}</p>`;
+      return `<p>${pill(t.passed === t.total ? 'ok' : t.passed ? 'wait' : 'no', `${t.passed} / ${t.total} hidden tests`)}
+        ${t.performance_passed === false ? pill('no', 'large input: too slow or failed') : t.performance_passed ? pill('ok', 'large input passed') : ''}</p>
+        ${(t.failures || []).length ? `<ul class="faint small">${groupFailures(t.failures).map((f) => `<li data-no-i18n>${esc(f.kind)}: ${esc(f.error)}</li>`).join('')}</ul>` : ''}`;
+    };
+    const evidence = (a, i) => `<article class="iv-answer">
+      <header><b>${i + 1}. ${esc(a.question)}</b><span>${pill(a.score >= app.thresholds.interview ? 'ok' : a.score >= 50 ? 'wait' : 'no', `${a.score}`)}
+        <span class="faint small">${a.ai_score !== null && a.ai_score !== undefined ? `AI ${a.ai_score} · ` : ''}rules ${a.rules_score}</span></span></header>
+      ${a.answer_type === 'code' ? `<pre class="code" data-no-i18n><code>${esc(a.answer || '(no answer)')}</code></pre>` : `<p class="answer" data-no-i18n>${esc(a.answer || '(no answer)')}</p>`}
+      ${(a.key_points || []).length ? `<div class="kp"><span class="faint small">Model key points</span><ul class="kp-list" data-no-i18n>${a.key_points.map(mark).join('')}</ul></div>` : ''}
+      ${tests(a.test_results)}
+      ${a.ai_reason ? `<p class="ai-note"><b>AI judge:</b> <span data-no-i18n>${esc(a.ai_reason)}</span></p>` : ''}
+      ${(a.factual_errors || []).length ? `<p class="ai-note no"><b>Factual errors:</b> <span data-no-i18n>${a.factual_errors.map(esc).join('; ')}</span></p>` : ''}
+      ${(a.notes || []).length ? `<p class="faint small">${a.notes.map((n) => `<span>${esc(n)}</span>`).join(' ')}</p>` : ''}
+      ${a.model_solution ? `<details><summary>Model solution</summary><pre class="code" data-no-i18n><code>${esc(a.model_solution)}</code></pre></details>` : ''}
+    </article>`;
     const drawer = openDrawer(`
       <div class="drawer-head"><div><h2>${esc(app.full_name)}</h2><span class="faint">${esc(app.role_title)} – ${esc(app.stage.label)}</span></div><button class="btn ghost small" data-close>Close</button></div>
       <div class="drawer-body">
+        ${app.stage.key === 'interview_review' ? `<div class="stage-band action"><div><h3>Interview needs your review</h3>
+          <p>Nobody is rejected automatically. Read the answers below (with the key points each one made or missed), then decide.</p>
+          ${review && review.reasons.length ? `<ul>${review.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}</div>
+          <div class="row"><button class="btn mint" id="iv-clear">Clear interview</button><button class="btn ghost" id="iv-reject">Reject</button></div></div>` : ''}
         ${app.stage.key === 'interview_passed' ? `<div class="stage-band action"><div><h3>Your decision</h3><p>This candidate cleared every round. Selecting sends the offer email with the prefilled onboarding form.</p></div>
           <div class="row"><button class="btn mint" id="select">Select</button><button class="btn ghost" id="reject">Not selected</button></div></div>` : ''}
         ${app.stage.key === 'selected' && app.source !== 'drive' ? `<div class="stage-band passed"><div><h3>Selected – onboarding form sent</h3><p>The employee account is created automatically when the candidate submits the form.</p></div><button class="btn ghost" id="reject">Withdraw selection</button></div>` : ''}
@@ -350,11 +393,16 @@
         <section><h3>Resume screen – ATS ${fmt(app.ats_score)}</h3>
           ${bars((ats.score_breakdown || []).map((b) => ({ label: b.name, value: b.points, max: b.max, text: `${b.points} / ${b.max}` })))}
           <div class="chips">${(ats.matched_keywords || []).slice(0, 14).map((k) => `<span class="chip hit">${esc(k)}</span>`).join('')}${(ats.missing_keywords || []).slice(0, 10).map((k) => `<span class="chip miss">${esc(k)}</span>`).join('')}</div></section>
-        <section><h3>Mock test${test && test.percent !== null ? ` – ${fmt(test.percent)}%` : ''}</h3>${test ? `<dl class="kv"><dt>Status</dt><dd>${esc(test.status)}</dd><dt>Finished</dt><dd>${date(test.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(test.integrity))}</dd></dl>
+        <section><h3>Mock test${test && test.percent !== null ? ` – ${fmt(test.percent)}%` : ''}</h3>${test ? `<dl class="kv"><dt>Status</dt><dd>${esc(test.status)}</dd><dt>Finished</dt><dd>${date(test.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(test.integrity))}</dd>
+          <dt>Camera</dt><dd>${monitoring(test.monitoring)}</dd></dl>
           <div style="margin-top:10px">${bars((test.scorecard.topic_breakdown || []).map((x) => ({ label: x.label, value: x.correct, max: x.total, text: `${x.correct} / ${x.total}` })))}</div>` : '<span class="faint">Not started</span>'}</section>
-        <section><h3>Interview${iv && iv.score !== null ? ` – ${fmt(iv.score)}` : ''}</h3>${iv ? `<dl class="kv"><dt>Status</dt><dd>${esc(iv.status)}</dd><dt>Finished</dt><dd>${date(iv.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(iv.integrity))}</dd></dl>
+        <section><h3>Interview${iv && iv.score !== null ? ` – ${fmt(iv.score)}` : ''}</h3>${iv ? `<dl class="kv"><dt>Status</dt><dd>${esc(iv.status)}</dd><dt>Finished</dt><dd>${date(iv.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(iv.integrity))}</dd>
+          <dt>Camera</dt><dd>${monitoring(iv.monitoring)}</dd>
+                    ${review ? `<dt>Scored by</dt><dd>${review.mode === 'ai_judge' ? `AI judge (80%) + key-point rules (20%) – AI ${review.ai_score}, rules ${review.rules_score}` : `Key-point rules only (no AI judge configured) – ${review.rules_score}`}</dd>` : ''}</dl>
           ${iv.report && iv.report.summary ? `<p style="margin-top:10px">${esc(iv.report.summary)}</p>` : ''}
-          <div class="transcript" style="margin-top:10px">${(iv.transcript || []).map((x) => `<article><b>${esc(x.question)}</b>${x.answer_type === 'code' ? `<pre class="code"><code>${esc(x.answer)}</code></pre>` : `<p>${esc(x.answer || '(no answer)')}</p>`}</article>`).join('')}</div>` : '<span class="faint">Not started</span>'}</section>
+          ${review && review.ai_summary ? `<p class="ai-note"><b>AI summary:</b> <span data-no-i18n>${esc(review.ai_summary)}</span></p>` : ''}
+          ${review ? `<div class="iv-evidence">${review.answers.map(evidence).join('')}</div>`
+            : `<div class="transcript" style="margin-top:10px">${(iv.transcript || []).map((x) => `<article><b>${esc(x.question)}</b>${x.answer_type === 'code' ? `<pre class="code"><code>${esc(x.answer)}</code></pre>` : `<p>${esc(x.answer || '(no answer)')}</p>`}</article>`).join('')}</div>`}` : '<span class="faint">Not started</span>'}</section>
         <section><h3>Emails sent</h3>${table([{ label: 'Sent', render: (e) => date(e.created_at, true) }, { label: 'Email', render: (e) => esc(e.subject) }, { label: '', render: (e) => pill(e.status === 'sent' ? 'ok' : 'no', e.status) }], app.emails, { empty: 'None yet.' })}</section>
         <section><h3>Timeline</h3><ol class="timeline">${app.events.map((e) => `<li><b>${esc(label(e.event))}</b> <span class="faint">${date(e.created_at, true)} by ${esc(e.actor)}</span></li>`).join('')}</ol></section>
       </div>`);
@@ -367,6 +415,16 @@
       });
     drawer.querySelector('#select')?.addEventListener('click', () => decide(true));
     drawer.querySelector('#reject')?.addEventListener('click', () => decide(false));
+    const reviewDecision = (clear) => formDialog(clear ? `Clear ${app.full_name}'s interview?` : `Reject ${app.full_name}?`,
+      `<p class="muted">${clear ? (app.source === 'drive' ? 'The candidate moves to Selected and receives the congratulations email.' : 'The interview counts as cleared and the normal next step follows (selection or your final decision).') : 'The candidate receives a polite rejection email for the interview round.'}</p>
+       <label class="field">Reason (kept in the audit log)<textarea class="input" name="note" rows="2" ${clear ? '' : 'required'}></textarea></label>`,
+      clear ? 'Clear interview' : 'Reject candidate', async (data) => {
+        await api(`/api/hr/recruitment/applications/${app.id}/interview-review`, { json: { clear, note: data.note } });
+        toast(clear ? 'Interview cleared.' : 'Rejected and the candidate was informed.', 'ok');
+        closeDrawer(); recruitment(); return true;
+      });
+    drawer.querySelector('#iv-clear')?.addEventListener('click', () => reviewDecision(true));
+    drawer.querySelector('#iv-reject')?.addEventListener('click', () => reviewDecision(false));
   }
 
   async function openings() {
@@ -423,6 +481,97 @@
       ], d.candidates, { empty: 'No candidate for this role has taken the mock test yet.', onClick: (c) => { window.location.hash = `#/recruitment/${c.id}`; } })}
       ${comps.length && d.candidates.length ? `<p class="faint" style="margin-top:10px">Role averages: ${comps.map((n) => `${esc(n)} ${fmt(d.averages[n])}`).join(', ')}. Green is at or above the average.</p>` : ''}</div>`);
     document.getElementById('bench-role').addEventListener('change', (e) => { benchRole = e.target.value; benchmark(); });
+  }
+
+  // ---------------------------------------------------------------- calibration
+  let calRole = '';
+  async function calibrationPage() {
+    loading('Calibration', '/calibration');
+    const { openings: roles } = await api('/api/hr/recruitment/openings');
+    if (!roles.length) { view('Calibration', '/calibration', '<div class="empty">Create a job opening first.</div>'); return; }
+    if (!roles.some((r) => r.key === calRole)) calRole = roles[0].key;
+    let d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`);
+    const isAdmin = me.role === 'hr_admin';
+    const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`);
+    const outcomeSelect = (s) => `<select class="input small" data-outcome="${s.id}" aria-label="Outcome for ${esc(s.file_name)}">
+      ${[['', 'Not labelled'], ['good', 'Good hire'], ['bad', 'Not suitable']].map(([v, t]) => `<option value="${v}" ${s.outcome === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    const dots = (st) => {
+      // Each good hire (green) and unsuitable candidate (red) on a 0-100 line, with the current and recommended marks.
+      const point = (v, cls) => `<i class="${cls}" style="left:${Math.max(0, Math.min(100, v))}%" title="${fmt(v)}"></i>`;
+      return `<div class="cal-strip" role="img" aria-label="Scores of good hires and unsuitable candidates">${st.good_scores.map((v) => point(v, 'g')).join('')}${st.bad_scores.map((v) => point(v, 'b')).join('')}
+        <b class="mark now" style="left:${st.current}%"><span>now ${fmt(st.current)}</span></b>
+        ${st.recommended !== null ? `<b class="mark rec" style="left:${st.recommended}%"><span>suggested ${fmt(st.recommended)}</span></b>` : ''}</div>`;
+    };
+    const stageCard = (key) => {
+      const st = d.stages[key];
+      const unit = key === 'test' ? '%' : '';
+      return `<div class="panel cal-stage"><div class="spread"><h3>${esc(st.label)}</h3>${st.auc !== null ? pill(st.auc >= 0.7 ? 'ok' : st.auc >= 0.6 ? 'wait' : 'no', `AUC ${st.auc}`) : pill('wait', 'not enough data')}</div>
+        <p class="faint">${st.good} good hire(s), ${st.bad} not suitable${key === 'ats' ? ` (portal history: ${st.history.good} / ${st.history.bad}; uploads: ${d.labelled.good} / ${d.labelled.bad})` : ' (from this portal\'s HR decisions)'}.</p><p class="faint" style="margin:0"><b>${esc(st.verdict)}</b></p>
+        ${st.good + st.bad ? dots(st) : ''}
+        <dl class="kv"><dt>Current mark</dt><dd>${fmt(st.current)}${unit}${st.good && st.bad ? ` – keeps ${pct(st.current_effect.keeps_good)} of good hires, screens out ${pct(st.current_effect.screens_out_bad)} of unsuitable` : ' – no outcomes yet to measure it against'}</dd>
+          <dt>Suggested</dt><dd>${st.recommended !== null ? `<b>${fmt(st.recommended)}${unit}</b> – the highest mark that keeps at least ${Math.round(d.target_recall * 100)}% of good hires` : `Needs at least ${d.min_per_group} examples in each group`}</dd></dl>
+        <details><summary>Every possible mark</summary>${table([{ label: 'Mark', cls: 'n', render: (r) => `${r.mark}${unit}` },
+          { label: 'Keeps good hires', cls: 'n', render: (r) => pct(r.keeps_good) }, { label: 'Screens out unsuitable', cls: 'n', render: (r) => pct(r.screens_out_bad) },
+          { label: 'Passed who are good', cls: 'n', render: (r) => pct(r.precision) }], st.table)}</details>
+        ${isAdmin ? `<div class="row" style="margin-top:10px">
+          <input class="input small" type="number" min="0" max="100" step="1" value="${st.recommended !== null ? st.recommended : st.current}" data-mark-input="${key}" aria-label="Pass mark for ${esc(st.label)}" style="width:90px">
+          <button class="btn small" data-apply="${key}" data-scope="opening">Apply to this opening</button>
+          <button class="btn ghost small" data-apply="${key}" data-scope="all">Apply to all openings</button></div>` : '<p class="faint small">Only an HR administrator can change pass marks.</p>'}
+      </div>`;
+    };
+    const render = () => {
+      const overrides = d.overrides.length ? `<p class="faint">Calibrated marks in use: ${d.overrides.map((o) => `${esc(d.stages[o.stage] ? d.stages[o.stage].label : o.stage)} ${fmt(o.value)} (${o.role_key ? 'this opening' : 'all openings'}, ${esc(o.updated_by)}, ${date(o.updated_at)})${isAdmin ? ` <button class="btn ghost small" data-reset="${o.stage}" data-scope="${o.role_key ? 'opening' : 'all'}">Reset</button>` : ''}`).join(' · ')}</p>` : '';
+      view('Calibration', '/calibration', `
+        <div class="spread"><p class="muted" style="margin:0;max-width:760px">Set the pass marks from Kairoz's own outcomes. Upload ${d.suggested_size[0]}–${d.suggested_size[1]} resumes of past applicants for this opening and mark each one; candidates HR already decided on in this portal are added automatically. Each resume is scored exactly like a new applicant.</p>
+          <select class="input" id="cal-role" style="width:auto">${options(roles, calRole, { valueKey: 'key', labelKey: 'title' })}</select></div>
+        <div class="kpis">${['ats', 'test', 'interview'].map((k) => `<div class="kpi"><b>${fmt(d.pass_marks[k])}${k === 'test' ? '%' : ''}</b><span>${esc(d.stages[k].label)} pass mark${d.pass_marks[k] !== d.defaults[k] ? ` (default ${fmt(d.defaults[k])})` : ''}</span></div>`).join('')}</div>
+        ${overrides}
+        <div class="grid-3">${['ats', 'test', 'interview'].map(stageCard).join('')}</div>
+        <div class="panel"><div class="spread"><h3>Past applicants for ${esc(d.opening.title)}</h3>
+          <div class="row"><button class="btn ghost small" id="cal-rescore">Score again</button><label class="btn small">Upload resumes<input type="file" id="cal-files" multiple accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden></label></div></div>
+          <p class="faint">${d.labelled.good} good · ${d.labelled.bad} not suitable · ${d.labelled.unlabelled} not labelled yet. Only labelled resumes count.</p>
+          ${table([{ label: 'Resume', render: (x) => `<span data-no-i18n>${esc(x.file_name)}</span>${x.error ? `<div class="faint small">${esc(x.error)}</div>` : ''}` },
+            { label: 'Score', cls: 'n', render: (x) => (x.ats_score === null ? '–' : fmt(x.ats_score)) },
+            { label: 'Read as', render: (x) => esc((x.detail || {}).extraction || '–') },
+            { label: 'Outcome', render: outcomeSelect }, { label: '', render: (x) => `<button class="btn ghost small" data-remove-sample="${x.id}">Remove</button>` }],
+          d.samples, { empty: 'No past applicants uploaded yet.' })}</div>`);
+      document.getElementById('cal-role').addEventListener('change', (e) => { calRole = e.target.value; calibrationPage(); });
+      document.getElementById('cal-files').addEventListener('change', async (e) => {
+        const files = [...e.target.files];
+        if (!files.length) return;
+        toast(`Scoring ${files.length} resume(s)…`);
+        for (let i = 0; i < files.length; i += 10) {
+          const body = new FormData();
+          files.slice(i, i + 10).forEach((f) => body.append('files', f));
+          try {
+            const r = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/upload`, { method: 'POST', body });
+            d = r.calibration;
+            if (r.errors.length) toast(r.errors.slice(0, 3).join(' '), 'error');
+          } catch (error) { toast(error.message, 'error'); break; }
+        }
+        render();
+      });
+      document.getElementById('cal-rescore').addEventListener('click', async (e) => {
+        await act(e.currentTarget, 'Scoring…', async () => { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/rescore`, { method: 'POST' })).calibration; render(); }, 'Scored again.');
+      });
+      content.querySelectorAll('[data-outcome]').forEach((sel) => sel.addEventListener('change', async () => {
+        try { await api(`/api/hr/recruitment/calibration/samples/${sel.dataset.outcome}`, { method: 'PATCH', json: { outcome: sel.value } }); d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-remove-sample]').forEach((b) => b.addEventListener('click', async () => {
+        try { await api(`/api/hr/recruitment/calibration/samples/${b.dataset.removeSample}`, { method: 'DELETE' }); d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-apply]').forEach((b) => b.addEventListener('click', async () => {
+        const stage = b.dataset.apply;
+        const value = Number(content.querySelector(`[data-mark-input="${stage}"]`).value);
+        const ok = await confirmDialog(`Set the ${d.stages[stage].label.toLowerCase()} pass mark to ${value}?`, `It applies to ${b.dataset.scope === 'all' ? 'every opening' : d.opening.title} from the next decision. Candidates already decided are not changed.`, 'Apply');
+        if (!ok) return;
+        try { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/pass-mark`, { json: { stage, value, scope: b.dataset.scope } })).calibration; toast('Pass mark applied.', 'ok'); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+        try { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/pass-mark`, { json: { stage: b.dataset.reset, reset: true, scope: b.dataset.scope } })).calibration; toast('Back to the default pass mark.', 'ok'); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+    };
+    render();
   }
 
   // ---------------------------------------------------------------- onboarding
@@ -629,7 +778,7 @@
     document.getElementById('emp-q').addEventListener('input', (e) => { clearTimeout(timer); timer = setTimeout(() => { empFilter.q = e.target.value; employees(); }, 350); });
     document.getElementById('emp-dept').addEventListener('change', (e) => { empFilter.department = e.target.value; employees(); });
     document.getElementById('emp-status').addEventListener('change', (e) => { empFilter.status = e.target.value; employees(); });
-    document.getElementById('add-emp').addEventListener('click', () => formDialog('Add an existing employee', `
+        document.getElementById('add-emp').addEventListener('click', () => formDialog('Add an existing employee', `
       <p class="muted">For staff who joined before this portal. Candidates hired through the portal are created automatically.</p>
       <div class="two"><label class="field">Full name<input class="input" name="full_name" required></label><label class="field">Email<input class="input" name="email" type="email" required></label></div>
       <div class="three"><label class="field">Designation<input class="input" name="designation"></label><label class="field">Department<input class="input" name="department" list="depts"></label>
