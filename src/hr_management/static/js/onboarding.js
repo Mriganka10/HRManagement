@@ -13,9 +13,11 @@
     $('user_id').focus();
     loginForm.addEventListener('submit', async (event) => {
       event.preventDefault();
+      window.HRM.clearErrors(loginForm);
       const userId = $('user_id').value.trim();
       const password = $('password').value;
-      if (!userId || !password) { toast('Enter your onboarding user ID and password.', 'error'); return; }
+      if (!userId) { window.HRM.fieldError($('user_id'), 'Enter your onboarding user ID.'); return; }
+      if (!password) { window.HRM.fieldError($('password'), 'Enter your password.'); return; }
       busy($('login-btn'), true, 'Signing in…');
       try {
         const data = await api('/api/onboarding/login', { json: { user_id: userId, password } });

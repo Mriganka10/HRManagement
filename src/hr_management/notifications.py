@@ -17,6 +17,7 @@ import smtplib
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from typing import Any
 
 from . import db
@@ -127,12 +128,12 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         "Sign in to the employee portal", "/login?as=employee",
     ),
     "staff_credentials": (
-        "Your {company} HR portal account",
+        "Your {company} staff portal account",
         "Hello {name},",
-        ("An HR portal account has been created for you.",
+        ("A staff portal account has been created for you.",
          "User ID: <b style='font-family:monospace'>{user_id}</b><br>Temporary password: <b style='font-family:monospace'>{password}</b>",
          "You will be asked to set your own password the first time you sign in."),
-        "Sign in", "/login?as=hr",
+        "Sign in", "/login",
     ),
     "password_reset": (
         "Your {company} portal password was reset",
@@ -140,6 +141,21 @@ _TEMPLATES: dict[str, tuple[str, str, tuple[str, ...], str, str]] = {
         ("HR has reset your portal password.",
          "User ID: <b style='font-family:monospace'>{user_id}</b><br>Temporary password: <b style='font-family:monospace'>{password}</b>",
          "You will be asked to set a new password when you sign in. If you did not ask for this, contact HR immediately."),
+        "Sign in", "/login",
+    ),
+    "password_reset_code": (
+        "Your {company} password reset code: {code}",
+        "Hello {name},",
+        ("Someone (hopefully you) asked to reset the portal password for user ID <b style='font-family:monospace'>{user_id}</b>. Use this code on the sign-in page:",
+         "<div style='font-size:34px;letter-spacing:10px;font-weight:700;margin:12px 0'>{code}</div>",
+         "It expires in {ttl} minutes. If you did not ask for this, ignore this email: your password stays the same."),
+        "", "",
+    ),
+    "password_changed": (
+        "Your {company} portal password was changed",
+        "Hello {name},",
+        ("The password for user ID <b style='font-family:monospace'>{user_id}</b> was just changed with a reset code, and you were signed out on every device.",
+         "If this was not you, contact HR immediately."),
         "Sign in", "/login",
     ),
     "leave_pending": (
@@ -306,9 +322,9 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         "سجّل الدخول إلى بوابة الموظفين",
     ),
     "staff_credentials": (
-        "حسابك في بوابة الموارد البشرية في {company}",
+        "حسابك في بوابة الموظفين الإداريين في {company}",
         "مرحبًا {name}،",
-        ("تم إنشاء حساب لك في بوابة الموارد البشرية.",
+        ("تم إنشاء حساب لك في بوابة الموظفين الإداريين.",
          "معرّف المستخدم: <b style='font-family:monospace' dir='ltr'>{user_id}</b><br>كلمة المرور المؤقتة: <b style='font-family:monospace' dir='ltr'>{password}</b>",
          "سيُطلب منك تعيين كلمة مرور خاصة بك عند أول تسجيل دخول."),
         "تسجيل الدخول",
@@ -319,6 +335,21 @@ _TEMPLATES_AR: dict[str, tuple[str, str, tuple[str, ...], str]] = {
         ("أعادت الموارد البشرية تعيين كلمة مرور بوابتك.",
          "معرّف المستخدم: <b style='font-family:monospace' dir='ltr'>{user_id}</b><br>كلمة المرور المؤقتة: <b style='font-family:monospace' dir='ltr'>{password}</b>",
          "سيُطلب منك تعيين كلمة مرور جديدة عند تسجيل الدخول. إذا لم تطلب ذلك، فتواصل مع الموارد البشرية فورًا."),
+        "تسجيل الدخول",
+    ),
+    "password_reset_code": (
+        "رمز إعادة تعيين كلمة المرور في {company}: {code}",
+        "مرحبًا {name}،",
+        ("طلب أحدهم (نأمل أنك أنت) إعادة تعيين كلمة مرور البوابة لمعرّف المستخدم <b style='font-family:monospace' dir='ltr'>{user_id}</b>. استخدم هذا الرمز في صفحة تسجيل الدخول:",
+         "<div style='font-size:34px;letter-spacing:10px;font-weight:700;margin:12px 0' dir='ltr'>{code}</div>",
+         "تنتهي صلاحيته خلال {ttl} دقيقة. إذا لم تطلب ذلك، فتجاهل هذه الرسالة: ستبقى كلمة مرورك كما هي."),
+        "",
+    ),
+    "password_changed": (
+        "تم تغيير كلمة مرور بوابتك في {company}",
+        "مرحبًا {name}،",
+        ("تم للتو تغيير كلمة المرور لمعرّف المستخدم <b style='font-family:monospace' dir='ltr'>{user_id}</b> باستخدام رمز إعادة التعيين، وتم تسجيل خروجك من جميع الأجهزة.",
+         "إذا لم تكن أنت، فتواصل مع الموارد البشرية فورًا."),
         "تسجيل الدخول",
     ),
     "leave_pending": (
@@ -465,20 +496,42 @@ def render(kind: str, to: str, *, lang: str | None = None, link_path: str | None
                  attachments=tuple(attachments))
 
 
-def send(email: Email, *, application_id: int | None = None) -> bool:
-    """Send (or print) one email and log the attempt. Never raises."""
+def deliver(email: Email, *, application_id: int | None = None) -> dict:
+    """Send (or print) one email and log the attempt. Never raises.
+
+    Returns ``{"sent": bool, "error": str, "backend": str}`` so a screen can tell HR straight
+    away when a credentials email did not go out (the reason is also on the email log).
+    """
     cfg = get_settings()
     backend = cfg.email_backend if cfg.email_backend in {"smtp", "ses"} else "console"
     try:
         {"smtp": _send_smtp, "ses": _send_ses}.get(backend, _send_console)(email)
         db.log_email(application_id=application_id, recipient=email.to, kind=email.kind, subject=_log_subject(email),
                      backend=backend, status="sent")
-        return True
-    except Exception as exc:  # noqa: BLE001 - surfaced on the HR email log
+        return {"sent": True, "error": "", "backend": backend}
+    except Exception as exc:  # noqa: BLE001 - surfaced to HR and on the email log
         logger.exception("Email %s to %s failed", email.kind, email.to)
+        error = _plain_error(exc)
         db.log_email(application_id=application_id, recipient=email.to, kind=email.kind, subject=_log_subject(email),
-                     backend=backend, status="failed", error=str(exc))
-        return False
+                     backend=backend, status="failed", error=error)
+        return {"sent": False, "error": error, "backend": backend}
+
+
+def send(email: Email, *, application_id: int | None = None) -> bool:
+    return deliver(email, application_id=application_id)["sent"]
+
+
+def _plain_error(exc: Exception) -> str:
+    """Short, readable reason. SES sandbox and SMTP recipient refusals are the common ones."""
+    text = str(exc) or exc.__class__.__name__
+    if "Email address is not verified" in text or "MessageRejected" in text:
+        return (f"{text} — Amazon SES is in sandbox mode and only delivers to verified addresses. "
+                "Verify the recipient or request production access in the SES console.")
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return "The mail server refused the recipient address: " + "; ".join(f"{k}: {v[1].decode(errors='ignore') if isinstance(v[1], bytes) else v[1]}" for k, v in exc.recipients.items())
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "SMTP sign-in failed. Check HRM_SMTP_USERNAME / HRM_SMTP_PASSWORD (Gmail needs an app password)."
+    return text[:500]
 
 
 def _log_subject(email: Email) -> str:
@@ -513,6 +566,11 @@ def send_template(kind: str, to: str, *, application_id: int | None = None, **co
     return send(render(kind, to, **context), application_id=application_id)
 
 
+def deliver_template(kind: str, to: str, **context: object) -> dict:
+    """Like ``send_template`` but returns ``{"sent", "error", "backend"}``."""
+    return deliver(render(kind, to, **context))
+
+
 # ---- in-app notifications ---------------------------------------------------------------
 
 def notify(account_id: int | None, title: str, body: str = "", link: str = "") -> None:
@@ -527,6 +585,11 @@ def notify_hr(title: str, body: str = "", link: str = "") -> None:
         notify(row["id"], title, body, link)
 
 
+def notify_admins(title: str, body: str = "", link: str = "") -> None:
+    for row in db.fetch_all("SELECT id FROM accounts WHERE role = 'admin' AND is_active = 1"):
+        notify(row["id"], title, body, link)
+
+
 # ---- backends ---------------------------------------------------------------------------
 
 def _sender() -> str:
@@ -535,52 +598,58 @@ def _sender() -> str:
     return address if "<" in address else f"{cfg.company_name} HR <{address}>"
 
 
-def _send_smtp(email: Email) -> None:
-    cfg = get_settings()
-    if not cfg.smtp_host:
-        raise RuntimeError("HRM_EMAIL_BACKEND=smtp but HRM_SMTP_HOST is not set.")
+def sender_address() -> str:
+    """The From address emails go out with (shown on the Admin email screen)."""
+    return _sender()
+
+
+def _mime(email: Email) -> EmailMessage:
+    """One MIME message for SMTP and SES.
+
+    Date and Message-ID are set explicitly: company mail filters (Microsoft 365, Google
+    Workspace) score messages without them as likely spam, while Gmail is more lenient.
+    """
+    sender = _sender()
+    domain = (parseaddr(sender)[1].rpartition("@")[2] or "localhost").strip()
     message = EmailMessage()
-    message["From"] = _sender()
+    message["From"] = sender
     message["To"] = email.to
     message["Subject"] = email.subject
+    message["Date"] = formatdate(localtime=False, usegmt=True)
+    message["Message-ID"] = make_msgid(domain=domain)
+    cfg = get_settings()
+    if getattr(cfg, "email_reply_to", ""):
+        message["Reply-To"] = cfg.email_reply_to
     message.set_content(email.text)
     message.add_alternative(email.html, subtype="html")
     for name, data, mime in email.attachments:
         main, _, sub = (mime or "application/octet-stream").partition("/")
         message.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
+    return message
+
+
+def _send_smtp(email: Email) -> None:
+    cfg = get_settings()
+    if not cfg.smtp_host:
+        raise RuntimeError("HRM_EMAIL_BACKEND=smtp but HRM_SMTP_HOST is not set.")
+    message = _mime(email)
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=20) as server:
         if cfg.smtp_use_tls:
             server.starttls()
         if cfg.smtp_username:
             server.login(cfg.smtp_username, cfg.smtp_password)
-        server.send_message(message)
+        refused = server.send_message(message)
+        if refused:  # some servers accept the message but refuse individual recipients
+            raise smtplib.SMTPRecipientsRefused(refused)
 
 
 def _send_ses(email: Email) -> None:
     import boto3
 
     cfg = get_settings()
-    if email.attachments:  # SES needs a raw MIME message for attachments
-        message = EmailMessage()
-        message["From"] = _sender()
-        message["To"] = email.to
-        message["Subject"] = email.subject
-        message.set_content(email.text)
-        message.add_alternative(email.html, subtype="html")
-        for name, data, mime in email.attachments:
-            main, _, sub = (mime or "application/octet-stream").partition("/")
-            message.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
-        boto3.client("ses", region_name=cfg.aws_region).send_raw_email(
-            Source=_sender(), Destinations=[email.to], RawMessage={"Data": message.as_bytes()})
-        return
-    boto3.client("ses", region_name=cfg.aws_region).send_email(
-        Source=_sender(),
-        Destination={"ToAddresses": [email.to]},
-        Message={
-            "Subject": {"Data": email.subject, "Charset": "UTF-8"},
-            "Body": {"Text": {"Data": email.text, "Charset": "UTF-8"}, "Html": {"Data": email.html, "Charset": "UTF-8"}},
-        },
-    )
+    # Raw MIME so SES sends the same headers as SMTP (Date, Message-ID, attachments).
+    boto3.client("ses", region_name=cfg.aws_region).send_raw_email(
+        Source=_sender(), Destinations=[email.to], RawMessage={"Data": _mime(email).as_bytes()})
 
 
 def _send_console(email: Email) -> None:

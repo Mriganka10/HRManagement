@@ -22,6 +22,7 @@ def seed_reference_data() -> None:
     leave.seed_defaults()
     policies.seed_defaults()
     accounts.bootstrap_hr_admin()
+    accounts.bootstrap_admin()
 
 
 DEMO_PEOPLE = [
@@ -52,6 +53,11 @@ def seed_demo() -> dict:
         hr, _ = accounts.create_account(email="hr.admin@kairoz.demo", full_name="Meera Kapoor", role="hr_admin", password="KairozHR2026")
         db.update("accounts", hr["id"], {"must_change_password": 0})
     created["hr"] = {"user_id": hr["user_id"], "password": "KairozHR2026"}
+    admin = db.fetch_one("SELECT * FROM accounts WHERE email = ?", ("admin@kairoz.demo",))
+    if not admin:
+        admin, _ = accounts.create_account(email="admin@kairoz.demo", full_name="Rahul Bose", role="admin", password="KairozAdmin2026")
+        db.update("accounts", admin["id"], {"must_change_password": 0})
+    created["admin"] = {"user_id": admin["user_id"], "password": "KairozAdmin2026"}
     rng = random.Random(7)
     today = date.today()
     ids: list[int] = []

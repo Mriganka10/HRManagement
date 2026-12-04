@@ -1,13 +1,15 @@
-"""HR → Operations: leave approvals and setup, holidays, attendance, payroll, service desk, policies."""
+"""HR → Operations: leave approvals and setup, holidays, attendance, service desk, policies, announcements.
+
+Payroll lives in the Admin portal (api/admin.py)."""
 from __future__ import annotations
 
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import Response
 
 from .. import auth, db, storage
-from ..services import ServiceError, attendance, biometric, checkin, documents, face, leave, payroll, policies, service_desk
+from ..services import ServiceError, attendance, biometric, checkin, face, leave, policies, service_desk
 
 router = APIRouter(prefix="/api/hr", tags=["hr-operations"])
 
@@ -126,43 +128,12 @@ def attendance_month(employee_id: int, year: int, month: int, account: dict = De
     return attendance.month_view(emp, year, month)
 
 
-# ---- payroll -----------------------------------------------------------------------------
-
-@router.get("/payroll")
-def payroll_overview(period: str = "", account: dict = Depends(auth.require_hr)) -> dict:
-    periods = [r["period"] for r in db.fetch_all("SELECT DISTINCT period FROM payslips ORDER BY period DESC LIMIT 24")]
-    period = period or (periods[0] if periods else "")
-    slips = db.fetch_all(
-        """SELECT p.id, p.period, p.gross, p.total_deductions, p.net_pay, p.lop_days, p.paid_days, p.working_days,
-                  e.full_name, e.employee_code, e.department FROM payslips p JOIN employees e ON e.id = p.employee_id
-           WHERE p.period = ? ORDER BY e.full_name""", (period,)) if period else []
-    structures = db.fetch_all(
-        """SELECT e.id, e.employee_code, e.full_name, e.designation, e.annual_ctc,
-                  (SELECT monthly_tds FROM salary_structures s WHERE s.employee_id = e.id ORDER BY s.effective_from DESC, s.id DESC LIMIT 1) AS monthly_tds
-           FROM employees e WHERE e.status != 'exited' ORDER BY e.full_name""")
-    totals = {k: round(sum(float(s[k]) for s in slips), 2) for k in ("gross", "total_deductions", "net_pay")}
-    return {"period": period, "periods": periods, "payslips": slips, "totals": totals, "structures": structures}
-
-
-@router.post("/payroll/run")
-def run_payroll(payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
-    return payroll.run_payroll(str(payload.get("period") or ""), actor=account["user_id"])
-
-
-@router.get("/payslips/{payslip_id}/view", response_class=HTMLResponse)
-def view_payslip(payslip_id: int, account: dict = Depends(auth.require_hr)) -> HTMLResponse:
-    slip = db.fetch_one("SELECT * FROM payslips WHERE id = ?", (payslip_id,))
-    if not slip:
-        raise HTTPException(status_code=404, detail="Payslip not found.")
-    employee = db.fetch_one("SELECT * FROM employees WHERE id = ?", (slip["employee_id"],))
-    return HTMLResponse(documents.payslip_html(slip, employee), headers={"Cache-Control": "no-store"})
-
-
 # ---- service desk ------------------------------------------------------------------------
 
 @router.get("/requests")
-def requests(status: str = "active", kind: str = "", account: dict = Depends(auth.require_hr)) -> dict:
-    return {"requests": service_desk.list_for(status=status if status != "all" else "", kind=kind), "kinds": service_desk.KINDS}
+def requests(status: str = "active", kind: str = "", desk: str = "", account: dict = Depends(auth.require_hr)) -> dict:
+    return {"requests": service_desk.list_for(status=status if status != "all" else "", kind=kind, desk=desk),
+            "kinds": service_desk.KINDS, "desks": list(service_desk.DESKS), "desk_counts": service_desk.desk_counts()}
 
 
 @router.get("/requests/{request_id}")
@@ -192,7 +163,7 @@ def request_attachment(request_id: int, account: dict = Depends(auth.require_hr)
 
 @router.get("/policies")
 def policy_list(account: dict = Depends(auth.require_hr)) -> dict:
-    return {"policies": policies.all_policies()}
+    return {"policies": policies.all_policies(), "acknowledgements": policies.ack_summary()}
 
 
 @router.post("/policies")
@@ -210,3 +181,58 @@ def policy_update(policy_id: int, payload: Annotated[dict, Body()], account: dic
 def policy_delete(policy_id: int, account: dict = Depends(auth.require_hr)) -> dict:
     policies.delete(policy_id, account["user_id"])
     return {"ok": True}
+
+
+# ---- announcements -----------------------------------------------------------------------
+
+@router.get("/announcements")
+def announcement_list(account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import announcements
+
+    return {"announcements": announcements.all_items(), "categories": announcements.CATEGORIES}
+
+
+@router.post("/announcements")
+def announcement_post(payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import announcements
+
+    return {"announcement": announcements.post(payload, actor=account)}
+
+
+@router.post("/announcements/{item_id}/pin")
+def announcement_pin(item_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import announcements
+
+    announcements.set_pinned(item_id, bool(payload.get("pinned")), actor=account)
+    return {"ok": True}
+
+
+@router.delete("/announcements/{item_id}")
+def announcement_delete(item_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import announcements
+
+    announcements.delete(item_id, actor=account)
+    return {"ok": True}
+
+
+# ---- timesheets --------------------------------------------------------------------------
+
+@router.get("/timesheets")
+def timesheet_queue(status: str = "submitted", account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import timesheets
+
+    return {"timesheets": timesheets.queue(hr=True, status="" if status == "all" else status)}
+
+
+@router.get("/timesheets/{sheet_id}")
+def timesheet_detail(sheet_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import timesheets
+
+    return {"timesheet": timesheets.detail(sheet_id)}
+
+
+@router.post("/timesheets/{sheet_id}/decision")
+def timesheet_decide(sheet_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
+    from ..services import timesheets
+
+    return {"timesheet": timesheets.decide(sheet_id, bool(payload.get("approve")), str(payload.get("comment") or ""), actor=account)}

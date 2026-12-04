@@ -25,6 +25,7 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_BOOTSTRAP_HR_EMAIL` | If no HR admin exists, one is created at start with this email |
 | `HRM_BOOTSTRAP_HR_NAME` | Display name for that account |
 | `HRM_BOOTSTRAP_HR_PASSWORD` | Optional fixed temporary password. Locally, if empty, a temporary password is printed. In production, if empty, nothing is created and you use `create-hr` instead |
+| `HRM_BOOTSTRAP_ADMIN_EMAIL`, `HRM_BOOTSTRAP_ADMIN_NAME`, `HRM_BOOTSTRAP_ADMIN_PASSWORD` | Same, for the first **Admin** (KZA… user ID: payroll, legal & compliance, accounts, logs). Or run `python -m hr_management create-admin --email … --name …` |
 
 ## Recruitment
 
@@ -126,6 +127,9 @@ All empty = SharePoint off; HR uploads resumes in the portal instead. Filled = H
 |---|---|
 | `HRM_EMAIL_BACKEND` | `console` (default), `smtp` or `ses` |
 | `HRM_EMAIL_FROM` | Sender, e.g. `Kairoz HR <hr@kairoz.com>`. Must be verified in SES |
+| `HRM_SUPPORT_EMAIL` | Shown as "Need help?" on the sign-in pages and as Help & support / Contact HR in the portals. Default `info@kairozcorporation.com` |
+| `HRM_PRODUCT_NAME` | Name of the tool shown next to the logo and in browser tab titles (`<company> <name>`). Default `Workspace` → "Kairoz Workspace" |
+| `HRM_EMAIL_REPLY_TO` | Optional Reply-To address (e.g. `hr@kairoz.com`) |
 | `HRM_SMTP_HOST`, `HRM_SMTP_PORT`, `HRM_SMTP_USERNAME`, `HRM_SMTP_PASSWORD`, `HRM_SMTP_USE_TLS` | SMTP settings |
 
 ## Optional LLM layer
@@ -148,6 +152,29 @@ Set `HRM_RATE_LIMITS=off` to disable them all. Each limit is written `count/wind
 | `HRM_LIMIT_OTP_REQUEST_IP` | `20/900` |
 | `HRM_LIMIT_OTP_VERIFY_IP` | `30/900` |
 | `HRM_LIMIT_STAFF_LOGIN_IP` | `30/900` |
+| `HRM_LIMIT_PASSWORD_RESET_IP` | `10/900` ("Forgot password?" codes per IP) |
+| `HRM_LIMIT_PASSWORD_RESET_USER` | `3/900` (codes per user ID) |
+| `HRM_LIMIT_PASSWORD_RESET_VERIFY_IP` | `30/900` (code attempts per IP) |
 | `HRM_LIMIT_ASSISTANT` | `120/3600` |
 | `HRM_LIMIT_CODE_RUN` | `40/3600` (per application: "Run sample tests") |
 | `HRM_LIMIT_PROCTOR_EVENT` | `300/3600` (per application: camera-monitoring events) |
+
+
+## When emails to company addresses do not arrive
+
+The app sends to every address the same way; it does not treat `@gmail.com` differently from
+`@yourcompany.com`. Every email carries `Date` and `Message-ID` headers, and every attempt is on
+**Admin → Email log**. If the log says **sent** but the person got nothing, the receiving side
+dropped or quarantined it:
+
+* **Amazon SES in sandbox mode** delivers only to verified addresses. The log shows
+  "Email address is not verified". Request production access in the SES console.
+* **Company mail (Microsoft 365, Google Workspace)** quarantines mail that fails SPF, DKIM or
+  DMARC. Send from a domain you control (`HRM_EMAIL_FROM=hr@kairoz.com`), add the SPF and DKIM
+  records your mail provider gives you, and ask IT to check the quarantine.
+* **Gmail SMTP with a different From address**: Gmail rewrites or flags it. Use an address of
+  the Gmail account, or a proper SMTP service for the company domain.
+
+Use **Admin → Email log → Send test email** to check one address and see the exact error.
+When an employee's credentials email fails, HR sees the reason straight away and can press
+**Resend credentials** on the employee page after fixing it.

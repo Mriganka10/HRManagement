@@ -1,4 +1,6 @@
-/* Employee portal: home, assistant, leave, attendance, payslips, requests, documents, policies, growth, team, profile. */
+/* Employee portal: home (quick actions, today, leave, tasks, announcements, profile nudges), Ask Kairoz
+   assistant, attendance, leave, payslips, helpdesk, documents, policies, announcements, org view, growth,
+   team and profile. */
 (function () {
   'use strict';
   const H = window.HRM;
@@ -7,27 +9,33 @@
   let me = null;
   let content = null;
   const chatHistory = [];
+  let pendingQuestion = '';  // typed in the home "Ask Kairoz" bar, sent when the assistant opens
 
   async function boot() {
     try { me = await api('/api/auth/me'); } catch (_) { window.location.href = '/login'; return; }
     const nav = [
-      { group: 'My work', items: [
-        { path: '/', label: 'Home', icon: 'home' }, { path: '/assistant', label: 'HR assistant', icon: 'spark' },
-        { path: '/leave', label: 'Leave', icon: 'calendar' }, { path: '/attendance', label: 'Attendance', icon: 'clock' },
-        { path: '/payslips', label: 'Payslips', icon: 'wallet' }, { path: '/requests', label: 'HR requests', icon: 'inbox' }] },
-      { group: 'Me', items: [
-        { path: '/profile', label: 'Profile', icon: 'user' }, { path: '/documents', label: 'Documents', icon: 'doc' },
-        { path: '/growth', label: 'Growth', icon: 'growth' }, { path: '/policies', label: 'Policies', icon: 'book' }] },
+      { path: '/', label: 'Dashboard', icon: 'home' },
+      { label: 'My profile', icon: 'user', children: [{ path: '/profile', label: 'View profile' }, { path: '/org', label: 'Org view' }, { path: '/growth', label: 'Growth' }] },
+      { label: 'Time', icon: 'clock', children: [{ path: '/attendance', label: 'Attendance' }, { path: '/timesheet', label: 'Timesheet' }] },
+      { path: '/leave', label: 'Leave', icon: 'calendar' },
+      { path: '/payslips', label: 'Payslips', icon: 'rupee' },
+      { label: 'Requests', icon: 'inbox', children: [{ path: '/requests', label: 'Helpdesk' }, { path: '/documents', label: 'Documents' }] },
+      { label: 'Policies & news', icon: 'book', children: [{ path: '/policies', label: 'Policies' }, { path: '/announcements', label: 'Announcements' }] },
+      { path: '/assistant', label: 'Ask Kairoz', icon: 'spark' },
     ];
-    if (me.is_manager) nav[0].items.push({ path: '/team', label: 'My team', icon: 'team' });
-    if (me.is_hr) nav.push({ group: 'HR', items: [{ path: '/hr-portal', label: 'Open HR portal', icon: 'shield' }] });
-    content = H.shell({ nav, me, subtitle: `${me.user_id}${me.employee ? ` – ${me.employee.designation}` : ''}`, onNotifications: showNotifications });
+    if (me.is_manager) nav.splice(1, 0, { path: '/team', label: 'My team', icon: 'team' });
+    if (me.is_hr) nav.push({ path: '/hr-portal', label: 'HR portal', icon: 'shield' });
+    const askKairoz = (q) => [{ label: `Ask Kairoz: ${q}`, sub: 'Answer from the HR assistant', icon: 'spark',
+      run: () => { pendingQuestion = q; if (window.location.hash === '#/assistant') assistant(); else window.location.hash = '#/assistant'; } }];
+    content = H.shell({ nav, me, subtitle: me.employee ? me.employee.designation : me.user_id, onNotifications: showNotifications,
+      search: askKairoz, profileHref: '#/profile' });
     refreshBell();
     H.router([
       { path: '/', view: home }, { path: '/assistant', view: assistant }, { path: '/leave', view: leave },
       { path: '/attendance', view: attendance }, { path: '/payslips', view: payslips }, { path: '/requests', view: requests },
       { path: '/requests/:id', view: requestDetail }, { path: '/profile', view: profile }, { path: '/documents', view: documents },
       { path: '/growth', view: growth }, { path: '/policies', view: policies }, { path: '/team', view: team },
+      { path: '/announcements', view: announcements }, { path: '/org', view: orgView }, { path: '/timesheet', view: timesheet },
       { path: '/hr-portal', view: () => { window.location.href = '/hr'; } },
     ], '#/');
   }
@@ -35,9 +43,7 @@
   async function refreshBell() {
     try {
       const n = await api('/api/me/notifications');
-      const bell = document.getElementById('bell');
-      bell.querySelector('.dot')?.remove();
-      if (n.unread) bell.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
+      H.setBadge(n.unread);
     } catch (_) { /* ignore */ }
   }
 
@@ -55,36 +61,69 @@
   const loading = (title, path) => view(title, path, '<div class="empty">Loading…</div>');
 
   // ---------------------------------------------------------------- home
+  const LEAVE_COLOURS = ['#007a7a', '#4aa3a3', '#8cc7c6', '#0b3b3b', '#b25e09', '#6b7680'];
+  const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const TS_LABELS = { new: 'Not started', draft: 'Draft', submitted: 'Submitted', approved: 'Approved', rejected: 'Sent back' };
+  const tsPill = (st) => pill(st === 'new' || st === 'draft' ? 'pending' : st, TS_LABELS[st] || st);
+
   async function home() {
-    loading('Home', '/');
+    loading('Dashboard', '/');
     const d = await api('/api/me/home');
     const p = d.profile;
+    const m = d.month;
+    const worked = m.present + m.late + (m.half_day || 0);
+    const recorded = worked + m.planned_leave + m.unplanned_leave + m.lwp;
+    const paid = d.balances.filter((b) => b.paid);
+    const available = paid.reduce((n, b) => n + Number(b.available || 0), 0);
+    const ts = d.timesheet;
+    const maxHours = Math.max(8, ...ts.per_day);
+    const tasks = [
+      ...(d.team_pending ? [{ text: `${d.team_pending} team leave request(s) to approve`, href: '#/team', cta: 'Review' }] : []),
+      ...(d.team_timesheets ? [{ text: `${d.team_timesheets} team timesheet(s) to approve`, href: '#/team', cta: 'Review' }] : []),
+      ...(ts.status === 'new' || ts.status === 'draft' || ts.status === 'rejected' ? [{ text: ts.status === 'rejected' ? 'Your timesheet was sent back' : 'Fill this week\'s timesheet', href: '#/timesheet', cta: 'Open' }] : []),
+      ...(d.policies_to_acknowledge.length ? [{ text: `${d.policies_to_acknowledge.length} policies to acknowledge`, href: '#/policies', cta: 'View' }] : []),
+      ...(d.completion.percent < 100 ? [{ text: `Profile ${d.completion.percent}% complete`, href: '#/profile', cta: 'Complete' }] : []),
+    ];
+    const quick = [
+      { label: 'Apply leave', sub: 'Leave', icon: 'calendar', href: '#/leave' },
+      { label: 'Fill timesheet', sub: 'Time', icon: 'timesheet', href: '#/timesheet' },
+      { label: 'Raise a request', sub: 'Helpdesk', icon: 'inbox', run: () => newRequest('ticket') },
+      { label: 'View payslip', sub: 'Pay', icon: 'rupee', href: '#/payslips' },
+    ];
     const hour = new Date().getHours();
-    const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-    view('Home', '/', `
-      <div class="spread"><div><h2>${greet}, ${esc(p.full_name.split(' ')[0])}</h2><p class="muted" style="margin:.3rem 0 0">${esc(p.designation)}, ${esc(p.department || 'Kairoz')} – reports to ${esc(p.manager_name || 'HR')}</p></div>
-        <a class="btn" href="#/assistant">${H.icon('spark')} Ask the HR assistant</a></div>
-      <div class="grid-3">
-        <div class="clock-card"><svg class="hourglass" width="70" height="90" viewBox="0 0 40 52" fill="none" stroke="#fff" stroke-width="2.5"><path d="M6 3h28M6 49h28M9 3c0 12 22 14 22 23S9 37 9 49M31 3c0 12-22 14-22 23s22 11 22 23"/></svg>
-          <span class="faint" id="today-date"></span><div class="time" id="clock">--:--</div>
-          <div id="check-state"></div><div class="row" id="check-actions"></div></div>
-        <div class="panel"><div class="spread"><h3>Leave balance</h3><a href="#/leave">Apply</a></div>
-          <div class="stack" style="margin-top:12px">${d.balances.filter((b) => b.paid).slice(0, 4).map((b) => `<div class="spread"><span>${esc(b.name)}</span><b class="num">${fmt(b.available)} <span class="faint">/ ${fmt(b.entitled)}</span></b></div>`).join('')}</div></div>
-        <div class="panel"><h3>This month</h3>
-          <div class="stack" style="margin-top:12px">${[['Present', d.month.present + d.month.late], ['Late', d.month.late], ['Planned Leave', d.month.planned_leave], ['Unplanned Leave', d.month.unplanned_leave], ['LWP', d.month.lwp]].map(([k, v]) => `<div class="spread"><span>${k}</span><b class="num">${v}</b></div>`).join('')}</div></div>
+    view('Dashboard', '/', `
+      <section class="hero">
+        <div><small id="today-date"></small><h2>${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, <span>${esc(p.full_name.split(' ')[0])}</span></h2>
+          <p>${esc(p.designation)}${p.department ? ` · ${esc(p.department)}` : ''}</p></div>
+        <div class="hero-side"><div><div class="time" id="clock">--:--</div><small id="check-state"></small></div><div id="check-actions"></div></div>
+      </section>
+      ${H.tiles(quick)}
+      <div class="cards">
+        ${H.card('Attendance overview', 'clock', `<div class="split">${H.donut(recorded ? (100 * worked) / recorded : 0, 'Present')}
+          <ul class="stat-list"><li>${H.icon('check')}Present days<b>${worked}</b></li><li>${H.icon('clock')}Late<b>${m.late}</b></li>
+          <li>${H.icon('calendar')}Planned leave<b>${m.planned_leave}</b></li><li>${H.icon('user')}Unplanned leave<b>${m.unplanned_leave + m.lwp}</b></li></ul></div>`, { href: '#/attendance', link: 'View details' })}
+        ${H.card('Leave balance', 'calendar', `<div class="split"><div class="big-figure"><b>${fmt(available)}</b><span>Days available</span><a class="btn small" href="#/leave" style="margin-top:10px">Apply leave</a></div>
+          <ul class="stat-list">${paid.slice(0, 5).map((b, i) => `<li><i style="background:${LEAVE_COLOURS[i % LEAVE_COLOURS.length]}"></i>${esc(b.name)}<b>${fmt(b.available)}</b></li>`).join('')}</ul></div>`, { href: '#/leave' })}
+        ${H.card('Recent announcements', 'megaphone', d.announcements.length ? `<ul class="feed">${d.announcements.slice(0, 3).map((a) => `<li><span class="feed-ic">${H.icon(a.pinned ? 'star' : 'megaphone')}</span><div><b>${esc(a.title)}</b><small>${date(a.created_at)}</small></div></li>`).join('')}</ul>` : '<div class="empty">No announcements.</div>', { href: '#/announcements' })}
       </div>
-      <div class="grid-2">
-        <div class="panel"><h3>Waiting on others</h3>
-          ${d.my_pending_leave.length || d.open_requests.length ? `<ul class="notice-list" style="margin-top:8px">
-            ${d.my_pending_leave.map((l) => `<li><b>${esc(l.leave_name)}</b> ${date(l.start_date)}${l.end_date !== l.start_date ? ` – ${date(l.end_date)}` : ''} <span class="faint">with ${esc(l.approver_name || 'HR')}</span></li>`).join('')}
-            ${d.open_requests.map((r) => `<li><a href="#/requests/${r.id}">${esc(r.ref)}</a> ${esc(r.subject)} ${pill(r.status)}</li>`).join('')}</ul>` : '<div class="empty">Nothing pending.</div>'}
-          ${d.team_pending ? `<p style="margin-top:12px"><a class="btn small" href="#/team">Review ${d.team_pending} team leave request(s)</a></p>` : ''}</div>
-        <div class="panel"><h3>Coming up</h3><ul class="notice-list" style="margin-top:8px">
-          ${d.latest_payslip ? `<li>Latest payslip <b>${esc(d.latest_payslip.period)}</b>: ${money(d.latest_payslip.net_pay)} <a href="#/payslips">View</a></li>` : ''}
-          ${d.holidays.map((h) => `<li>${pill('holiday', 'Holiday')} <b>${esc(h.name)}</b> <span class="faint">${date(h.holiday_date)}</span></li>`).join('') || '<li class="faint">No upcoming holidays.</li>'}
-          ${p.status === 'probation' && p.probation_end ? `<li>${pill('probation')} Probation ends <b>${date(p.probation_end)}</b></li>` : ''}</ul></div>
+      <div class="cards">
+        ${H.card('Your requests', 'inbox', d.recent_requests.length ? `<ul class="feed">${d.recent_requests.map((r) => `<li><span class="feed-ic">${H.icon('doc')}</span><div><a href="#/requests/${r.id}"><b>${esc(r.subject)}</b></a><small>${esc(r.kind_label)} · ${date(r.created_at)}</small></div><span class="end">${pill(r.status)}</span></li>`).join('')}</ul>` : '<div class="empty">No requests yet.</div>', { href: '#/requests' })}
+        ${H.card('Timesheet this week', 'timesheet', `<div class="spread"><div class="big-figure"><b>${fmt(ts.total_hours)}</b><span>hours logged</span></div>${tsPill(ts.status)}</div>
+          <div class="week-bars">${ts.per_day.map((h, i) => `<div><i class="${h ? '' : 'zero'}" style="height:${Math.round((70 * h) / maxHours)}px"></i><b>${h ? fmt(h) : ''}</b><small>${DAY_NAMES[i]}</small></div>`).join('')}</div>`, { href: '#/timesheet', link: 'View' })}
+        ${H.card('Quick links', 'link', `<div class="links-grid">
+          <a href="#/policies">${H.icon('book')}Company policies</a><a href="#/documents">${H.icon('doc')}My documents</a>
+          <a href="#/org">${H.icon('users')}Org view</a><a href="#/assistant">${H.icon('spark')}Ask Kairoz</a></div>`)}
+      </div>
+      <div class="cards two">
+        ${H.card('To do', 'check', tasks.length ? `<ul class="feed">${tasks.map((t) => `<li><span class="feed-ic">${H.icon('chevron')}</span><div><b>${esc(t.text)}</b></div><a class="btn ghost small end" href="${t.href}">${esc(t.cta)}</a></li>`).join('')}</ul>
+          ${d.completion.percent < 100 ? `<div class="progress" title="Profile completion"><i style="width:${d.completion.percent}%"></i></div><small class="faint">Missing: ${d.completion.missing.map((x) => esc(x.label)).join(', ')}</small>` : ''}` : '<div class="empty">Nothing waiting.</div>')}
+        ${H.card('Coming up', 'calendar', `<ul class="feed">
+          ${d.latest_payslip ? `<li><span class="feed-ic">${H.icon('rupee')}</span><div><b>Payslip ${esc(d.latest_payslip.period)}</b><small>${money(d.latest_payslip.net_pay)} net</small></div><a class="end" href="#/payslips">View</a></li>` : ''}
+          ${d.holidays.map((h) => `<li><span class="feed-ic">${H.icon('star')}</span><div><b>${esc(h.name)}</b><small>Holiday</small></div><span class="end faint">${date(h.holiday_date)}</span></li>`).join('')}
+          ${p.status === 'probation' && p.probation_end ? `<li><span class="feed-ic">${H.icon('award')}</span><div><b>Probation ends</b></div><span class="end faint">${date(p.probation_end)}</span></li>` : ''}</ul>`)}
       </div>`);
     clockWidget(d.today, d.is_working_day);
+    H.wireTiles(content, quick);
   }
 
   let clockTimer = null;
@@ -101,10 +140,11 @@
     clockTimer = setInterval(tick, 15000);
     const state = document.getElementById('check-state');
     const actions = document.getElementById('check-actions');
-    if (!workingDay) { state.innerHTML = '<span class="faint">No check-in needed today.</span>'; return; }
+    if (!state || !actions) return;
+    if (!workingDay) { state.innerHTML = 'No check-in needed today'; return; }
     if (today && today.status === 'on_leave') { state.innerHTML = 'You are on planned leave today.'; return; }
     if (!today || !today.check_in) {
-      state.innerHTML = '<span class="faint">You have not checked in yet.</span>';
+      state.innerHTML = 'Not checked in yet';
       actions.innerHTML = '<button class="btn mint" id="check-in">Check in</button>';
       document.getElementById('check-in').addEventListener('click', () => checkInDialog((t) => clockWidget(t, true)));
     } else if (!today.check_out) {
@@ -388,13 +428,13 @@
 
   // ---------------------------------------------------------------- assistant
   function assistant() {
-    view('HR assistant', '/assistant', `
+    view('Ask Kairoz', '/assistant', `
       <div class="chat"><div class="chat-log" id="log" aria-live="polite"></div>
         <form class="chat-input" id="chat-form"><input class="input" id="msg" placeholder="Ask about leave, payslips, policies, or ask me to raise a request…" autocomplete="off" maxlength="1000">
           <button class="btn" type="submit">Send</button></form></div>`);
     const log = document.getElementById('log');
     if (!chatHistory.length) {
-      pushBot({ reply: `Hi ${me.full_name.split(' ')[0]}! I know your leave balances, payslips, requests and company policies, and I can act for you — I always ask before changing anything.`,
+      pushBot({ reply: `Hi ${me.full_name.split(' ')[0]}. Ask about leave, payslips, requests or policies. I ask before changing anything.`,
         suggestions: ['How many leaves do I have left?', 'Apply casual leave next Monday', 'Explain my last payslip', 'What is the reimbursement policy?', 'I need an employment certificate'] });
     } else chatHistory.forEach((m) => renderMsg(m));
     function renderMsg(m) {
@@ -445,6 +485,7 @@
     }
     document.getElementById('chat-form').addEventListener('submit', (e) => { e.preventDefault(); const input = document.getElementById('msg'); send(input.value); input.value = ''; });
     document.getElementById('msg').focus();
+    if (pendingQuestion) { const q = pendingQuestion; pendingQuestion = ''; send(q); }
   }
 
   // ---------------------------------------------------------------- leave
@@ -537,30 +578,37 @@
           <span class="row"><b class="num">${money(p.net_pay)}</b><a href="/api/me/payslips/${p.id}/view" target="_blank" rel="noopener">Open</a></span></summary>
           <div><div class="grid-2"><div><h4>Earnings</h4>${Object.entries(p.earnings).map(([k, v]) => `<div class="spread"><span>${esc(k)}</span><span class="num">${money(v)}</span></div>`).join('')}</div>
             <div><h4>Deductions</h4>${Object.entries(p.deductions).map(([k, v]) => `<div class="spread"><span>${esc(k)}</span><span class="num">${money(v)}</span></div>`).join('') || '<span class="faint">None</span>'}</div></div>
-            <h4 style="margin-top:12px">Explained</h4><ul>${p.explanation.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></details>`).join('') : '<div class="empty">No payslips yet. They appear after HR runs payroll for the month.</div>'}</div>`);
+            <h4 style="margin-top:12px">Explained</h4><ul>${p.explanation.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></details>`).join('') : '<div class="empty">No payslips yet.</div>'}</div>`);
   }
 
   // ---------------------------------------------------------------- requests
   let requestMeta = null;
   async function requests() {
-    loading('HR requests', '/requests');
+    loading('Helpdesk', '/requests');
     const d = await api('/api/me/requests');
     requestMeta = d;
-    view('HR requests', '/requests', `
+    view('Helpdesk', '/requests', `
       <div class="row">${Object.entries(d.kinds).map(([k, v]) => `<button class="btn ${k === 'ticket' ? '' : 'ghost'} small" data-new="${k}">${esc(v)}</button>`).join('')}</div>
       <div class="panel">${table([
-        { label: 'Ref', render: (r) => `<b>${esc(r.ref)}</b>` }, { label: 'Type', render: (r) => esc(r.kind_label) },
+        { label: 'Ref', render: (r) => `<b>${esc(r.ref)}</b>` }, { label: 'Desk', render: (r) => esc(r.desk || '') }, { label: 'Type', render: (r) => esc(r.kind_label) },
         { label: 'Subject', render: (r) => esc(r.subject) }, { label: 'Amount', cls: 'n', render: (r) => (r.amount ? money(r.amount) : '') },
         { label: 'Status', render: (r) => pill(r.status) }, { label: 'Updated', render: (r) => date(r.updated_at) },
-      ], d.requests, { empty: 'No requests yet. Raise one above or ask the HR assistant.', onClick: (r) => { window.location.hash = `#/requests/${r.id}`; } })}</div>`);
+      ], d.requests, { empty: 'No requests yet.', onClick: (r) => { window.location.hash = `#/requests/${r.id}`; } })}</div>`);
     content.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', () => newRequest(b.dataset.new)));
+  }
+
+  // "IT: Laptop & hardware" -> grouped under the IT desk.
+  function ticketOptions(list, selected) {
+    const groups = {};
+    (list || []).forEach((value) => { const [desk, topic] = value.includes(':') ? value.split(/:\s*/, 2) : ['HR', value]; (groups[desk] = groups[desk] || []).push([value, topic]); });
+    return Object.entries(groups).map(([desk, items]) => `<optgroup label="${esc(H.t(desk))}">${items.map(([v, t]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(t)}</option>`).join('')}</optgroup>`).join('');
   }
 
   async function newRequest(kind, prefill = {}) {
     const meta = requestMeta || (await api('/api/me/requests'));
     requestMeta = meta;
     const kinds = {
-      ticket: `<label class="field">Category<select class="input" name="category">${options(meta.ticket_categories)}</select></label>
+      ticket: `<label class="field">Desk and topic<select class="input" name="category">${ticketOptions(meta.ticket_categories, prefill.category)}</select></label>
         <label class="field">Subject<input class="input" name="subject" required maxlength="200"></label><label class="field">Details<textarea class="input" name="description" rows="4"></textarea></label>`,
       reimbursement: `<div class="two"><label class="field">Category<select class="input" name="category">${options(meta.reimbursement_categories, prefill.category)}</select></label>
         <label class="field">Amount (₹)<input class="input" name="amount" type="number" min="1" step="0.01" required value="${esc(prefill.amount || '')}"></label></div>
@@ -582,7 +630,7 @@
         if (bill.size > 5 * 1024 * 1024) throw new Error('Attachments must be 5 MB or smaller.');
       }
       const r = await api('/api/me/requests', { method: 'POST', body: new FormData(form) });
-      toast(`${r.request.ref} sent to HR.`, 'ok');
+      toast(`${r.request.ref} sent to the ${r.request.desk || 'HR'} desk.`, 'ok');
       if (window.location.hash.startsWith('#/requests')) requests();
       return true;
     });
@@ -600,16 +648,16 @@
   }
 
   async function requestDetail({ id }) {
-    loading('HR requests', '/requests');
+    loading('Helpdesk', '/requests');
     const { request: r } = await api(`/api/me/requests/${id}`);
     view(`${r.ref}`, '/requests', `<div class="panel stack"><div class="spread"><div><h2>${esc(r.subject)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(r.kind_label)} – raised ${date(r.created_at, true)}</p></div>${pill(r.status)}</div>
       ${r.description ? `<p style="white-space:pre-wrap">${esc(r.description)}</p>` : ''}
-      <dl class="kv">${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
+      <dl class="kv"><dt>Desk</dt><dd>${esc(r.desk || '')}</dd>${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
         ${r.attachment_key ? `<dt>${r.kind === 'reimbursement' ? 'Bill' : 'Attachment'}</dt><dd><a href="/api/me/requests/${r.id}/attachment" target="_blank" rel="noopener">Open (PDF)</a></dd>` : ''}
         ${Object.entries(r.payload || {}).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join('')}${r.resolution ? `<dt>HR response</dt><dd>${esc(r.resolution)}</dd>` : ''}</dl>
       <h3>Conversation</h3><div class="transcript">${r.comments.map((c) => `<article><b>${esc(c.author)}</b> <span class="faint">${date(c.created_at, true)}</span><p>${esc(c.body)}</p></article>`).join('') || '<span class="faint">No messages yet.</span>'}</div>
       ${['open', 'in_progress'].includes(r.status) ? `<form class="row" id="comment-form"><input class="input" name="body" placeholder="Add a message for HR" style="flex:1" maxlength="2000"><button class="btn">Send</button></form>` : ''}
-      <div class="row"><a class="btn ghost" href="#/requests">Back to requests</a>${r.status === 'open' ? '<button class="btn ghost" id="cancel-req">Cancel request</button>' : ''}</div></div>`);
+      <div class="row"><a class="btn ghost" href="#/requests">Back to helpdesk</a>${r.status === 'open' ? '<button class="btn ghost" id="cancel-req">Cancel request</button>' : ''}</div></div>`);
     const form = document.getElementById('comment-form');
     if (form) form.addEventListener('submit', async (e) => { e.preventDefault(); const r2 = await act(form.querySelector('button'), 'Sending…', () => api(`/api/me/requests/${id}/comments`, { json: H.formObject(form) })); if (r2) requestDetail({ id }); });
     const c = document.getElementById('cancel-req');
@@ -628,13 +676,13 @@
         <dt>Employment type</dt><dd>${esc(p.employment_type)}</dd><dt>Location</dt><dd>${esc(p.work_location || '–')}</dd>
         ${p.status === 'probation' ? `<dt>Probation ends</dt><dd>${date(p.probation_end)}</dd>` : ''}</dl>
         <h3>Bank and tax</h3><dl class="kv"><dt>PAN</dt><dd>${esc(p.pan_number || '–')}</dd><dt>Bank account</dt><dd>${esc(p.bank_account_number || '–')}</dd><dt>IFSC</dt><dd>${esc(p.bank_ifsc || '–')}</dd></dl>
-        ${reveal ? '' : '<button class="btn ghost small" id="reveal" style="justify-self:start">Show full details</button>'}<p class="faint" style="margin:0">To change bank or tax details, raise an HR ticket.</p></div>
+        ${reveal ? '' : '<button class="btn ghost small" id="reveal" style="justify-self:start">Show full details</button>'}<p class="faint" style="margin:0">To change bank or tax details, raise a Finance & Payroll ticket.</p></div>
       <form class="panel stack" id="self-form"><h3>Personal details you can edit</h3>
         <div class="two"><label class="field">Phone<input class="input" name="phone" value="${esc(p.phone)}"></label><label class="field">Blood group<input class="input" name="blood_group" value="${esc(p.blood_group)}"></label></div>
         <label class="field">Address<input class="input" name="address" value="${esc(p.address)}"></label>
         <div class="two"><label class="field">Emergency contact<input class="input" name="emergency_contact_name" value="${esc(p.emergency_contact_name)}"></label><label class="field">Emergency phone<input class="input" name="emergency_contact_phone" value="${esc(p.emergency_contact_phone)}"></label></div>
         <label class="field">LinkedIn<input class="input" name="linkedin" value="${esc(p.linkedin)}"></label>
-        <label class="field">Skills <span class="hint">comma separated — used for internal opportunities and project staffing</span><textarea class="input" name="skills" rows="3">${esc((p.skills || []).join(', '))}</textarea></label>
+        <label class="field">Skills <span class="hint">comma separated</span><textarea class="input" name="skills" rows="3">${esc((p.skills || []).join(', '))}</textarea></label>
         <button class="btn" style="justify-self:start">Save changes</button></form></div>
       <div class="grid-2"><div class="panel"><h3>Education</h3><ul class="notice-list">${list(p.education, (e) => `<li><b>${esc(e.degree)}</b><div class="muted">${esc(e.institution)} ${esc(e.year)} ${esc(e.score)}</div></li>`)}</ul></div>
         <div class="panel"><h3>Experience before Kairoz</h3><ul class="notice-list">${list(p.experience, (e) => `<li><b>${esc(e.title)}</b><div class="muted">${esc(e.company)} ${esc(e.period)}</div></li>`)}</ul></div></div>`);
@@ -649,15 +697,36 @@
     const d = await api('/api/me/documents');
     view('Documents', '/documents', `<div class="panel"><div class="spread"><h3>My documents</h3><button class="btn small" id="req-doc">Request a document</button></div>
       ${table([{ label: 'Document', render: (x) => `<b>${esc(x.title)}</b>` }, { label: 'Issued', render: (x) => date(x.created_at) },
-        { label: '', render: (x) => `<a href="/api/me/documents/${x.id}" target="_blank" rel="noopener">Open</a>` }], d.documents, { empty: 'No documents yet. Request an employment or salary certificate and HR will issue it here.' })}</div>`);
+        { label: '', render: (x) => `<a href="/api/me/documents/${x.id}" target="_blank" rel="noopener">Open</a>` }], d.documents, { empty: 'No documents yet.' })}</div>`);
     document.getElementById('req-doc').addEventListener('click', () => newRequest('document'));
   }
 
   async function policies() {
     loading('Policies', '/policies');
     const d = await api('/api/me/policies');
-    view('Policies', '/policies', `<div class="stack">${d.policies.map((p) => `<details class="policy"><summary><span>${esc(p.title)}</span><span class="faint">${esc(p.category)} – updated ${date(p.updated_at)}</span></summary><div>${esc(p.body)}</div></details>`).join('')}</div>
-      <p class="faint">Have a question the policies do not answer? <a href="#/assistant">Ask the HR assistant</a>.</p>`);
+    const todo = d.policies.filter((p) => !p.acknowledged).length;
+    view('Policies', '/policies', `${todo ? `<div class="banner warn"><div><b>${todo} polic${todo === 1 ? 'y' : 'ies'} to acknowledge</b><p>Open each one, read it and press I have read this.</p></div></div>` : ''}
+      <div class="stack">${d.policies.map((p) => `<details class="policy"><summary><span>${esc(p.title)}</span><span class="row">${p.acknowledged ? pill('ok', 'Acknowledged') : pill('pending', 'To read')}<span class="faint">${esc(p.category)} · updated ${date(p.updated_at)}</span></span></summary>
+        <div>${esc(p.body)}${p.acknowledged ? '' : `<p style="margin-top:12px"><button class="btn small" data-ack="${p.id}">I have read this</button></p>`}</div></details>`).join('')}</div>
+      <p class="faint"><a href="#/assistant">Ask Kairoz</a> about anything the policies do not answer.</p>`);
+    content.querySelectorAll('[data-ack]').forEach((b) => b.addEventListener('click', async () => {
+      const r = await act(b, 'Saving…', () => api(`/api/me/policies/${b.dataset.ack}/acknowledge`, { method: 'POST' }), 'Thanks. Acknowledged.');
+      if (r) policies();
+    }));
+  }
+
+  async function announcements() {
+    loading('Announcements', '/announcements');
+    const d = await api('/api/me/announcements');
+    view('Announcements', '/announcements', `<div class="stack">${d.announcements.map((a) => `<div class="panel"><div class="spread"><h3>${esc(a.title)}</h3><span class="row">${a.pinned ? pill('info', 'Pinned') : ''}<span class="faint">${esc(a.category)} · ${date(a.created_at)}</span></span></div>
+      ${a.body ? `<p style="white-space:pre-line;margin:.6rem 0 0">${esc(a.body)}</p>` : ''}<p class="faint" style="margin:.6rem 0 0">${esc(a.posted_by)}</p></div>`).join('') || '<div class="empty">No announcements.</div>'}</div>`);
+  }
+
+
+  async function orgView() {
+    loading('Org view', '/org');
+    const d = await api('/api/me/org');
+    view('Org view', '/org', `<div class="panel">${H.orgTree(d.people, d.me)}</div>`);
   }
 
   async function growth() {
@@ -687,6 +756,12 @@
         { label: 'Reason', render: (r) => esc(r.reason) },
         { label: '', render: (r) => `<div class="row"><button class="btn mint small" data-approve="${r.id}">Approve</button><button class="btn ghost small" data-reject="${r.id}">Reject</button></div>` },
       ], d.pending, { empty: 'No leave requests waiting.' })}</div>
+      <div class="panel"><h3>Timesheets waiting for you</h3>${table([
+        { label: 'Employee', render: (t) => `<b>${esc(t.full_name)}</b><div class="faint">${esc(t.employee_code)}</div>` }, { label: 'Week of', render: (t) => date(t.week_start) },
+        { label: 'Hours', cls: 'n', render: (t) => fmt(t.total_hours) },
+        { label: 'Work', render: (t) => (t.entries || []).map((e) => `${esc(e.project)}: ${fmt(e.hours.reduce((a, b) => a + b, 0))} h`).join('<br>') },
+        { label: '', render: (t) => `<div class="row"><button class="btn mint small" data-ts-ok="${t.id}">Approve</button><button class="btn ghost small" data-ts-back="${t.id}">Send back</button></div>` },
+      ], d.timesheets || [], { empty: 'No timesheets waiting.' })}</div>
       <div class="panel"><h3>Direct reports</h3>${table([
         { label: 'Name', render: (r) => `<b>${esc(r.full_name)}</b><div class="faint">${esc(r.employee_code)}</div>` }, { label: 'Designation', render: (r) => esc(r.designation) },
         { label: 'Today', render: (r) => pill(r.today) }, { label: 'Joined', render: (r) => date(r.date_of_joining) },
@@ -699,6 +774,81 @@
     content.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => decide(b.dataset.approve, true, b)));
     content.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', () => decide(b.dataset.reject, false, b)));
     content.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', () => reviewDialog(b.dataset.review, b.dataset.name, `/api/me/team/${b.dataset.review}/reviews`, team)));
+    content.querySelectorAll('[data-ts-ok]').forEach((b) => b.addEventListener('click', async () => { const r = await act(b, 'Approving…', () => api(`/api/me/team/timesheets/${b.dataset.tsOk}/decision`, { json: { approve: true } }), 'Timesheet approved.'); if (r) team(); }));
+    content.querySelectorAll('[data-ts-back]').forEach((b) => b.addEventListener('click', () => formDialog('Send timesheet back', '<label class="field">What needs to change?<textarea class="input" name="comment" rows="3" required></textarea></label>', 'Send back', async (data) => {
+      await api(`/api/me/team/timesheets/${b.dataset.tsBack}/decision`, { json: { approve: false, comment: data.comment } }); toast('Sent back.', 'ok'); team(); return true;
+    })));
+  }
+
+  // ---------------------------------------------------------------- timesheet
+  let tsWeek = '';
+  const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const shiftWeek = (iso, days) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() + days); return isoDay(d); };
+
+  async function timesheet() {
+    loading('Timesheet', '/timesheet');
+    const d = await api(`/api/me/timesheets${tsWeek ? `?week=${tsWeek}` : ''}`);
+    tsWeek = d.week_start;
+    const t = d.timesheet;
+    const locked = t.status === 'submitted' || t.status === 'approved';
+    const rows = (t.entries && t.entries.length ? t.entries : [{ project: '', task: '', hours: [0, 0, 0, 0, 0, 0, 0] }]);
+    const days = d.days.map((iso) => new Date(`${iso}T00:00:00`));
+    const fmtDay = (x) => x.toLocaleDateString(H.locale, { day: 'numeric', month: 'short' });
+    const rowHtml = (r) => `<tr>
+      <td><input class="input" name="project" list="ts-projects" value="${esc(r.project)}" placeholder="Project" ${locked ? 'disabled' : ''}></td>
+      <td><input class="input" name="task" value="${esc(r.task)}" placeholder="What you worked on" ${locked ? 'disabled' : ''}></td>
+      ${r.hours.map((h, i) => `<td class="h ${i > 4 ? 'weekend' : ''}"><input class="input" type="number" min="0" max="24" step="0.5" name="h${i}" value="${h || ''}" ${locked ? 'disabled' : ''}></td>`).join('')}
+      <td class="n row-total"></td><td>${locked ? '' : `<button type="button" class="btn link small" data-remove aria-label="Remove row">✕</button>`}</td></tr>`;
+    view('Timesheet', '/timesheet', `
+      <div class="panel stack">
+        <div class="ts-head">
+          <div class="week-nav"><button class="icon-btn" id="ts-prev" aria-label="Previous week">${H.icon('chevron').replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>
+            <b>${fmtDay(days[0])} – ${fmtDay(days[6])} ${days[6].getFullYear()}</b>
+            <button class="icon-btn" id="ts-next" aria-label="Next week">${H.icon('chevron')}</button><button class="btn ghost small" id="ts-today">This week</button></div>
+          <div class="row">${tsPill(t.status)}<b><span id="ts-total">0</span> h</b></div>
+        </div>
+        ${t.status === 'rejected' ? `<div class="banner bad"><div><b>Sent back by ${esc(t.decided_by || 'your manager')}</b><p>${esc(t.comment)}</p></div></div>` : ''}
+        ${t.status === 'approved' ? `<div class="banner"><div><b>Approved by ${esc(t.decided_by || '')}</b>${t.comment ? `<p>${esc(t.comment)}</p>` : ''}</div></div>` : ''}
+        <div class="ts-wrap"><table class="ts-table" id="ts-table"><thead><tr><th style="min-width:150px">Project</th><th style="min-width:200px">Task</th>
+          ${days.map((x, i) => `<th class="${i > 4 ? 'weekend' : ''}">${DAY_NAMES[i]}<small>${x.getDate()}</small></th>`).join('')}<th>Total</th><th></th></tr></thead>
+          <tbody>${rows.map(rowHtml).join('')}</tbody>
+          <tfoot><tr><td colspan="2">Total</td>${days.map((_, i) => `<td class="${i > 4 ? 'weekend' : ''}" data-day="${i}">0</td>`).join('')}<td id="ts-grand">0</td><td></td></tr>
+            <tr class="att"><td colspan="2">Attendance hours (check-in to check-out)</td>${d.attendance_hours.map((h) => `<td>${h == null ? '–' : fmt(h)}</td>`).join('')}<td></td><td></td></tr></tfoot></table></div>
+        <datalist id="ts-projects">${d.projects.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+        ${locked ? '' : `<div class="spread"><button class="btn ghost" id="ts-add">Add row</button><div class="row"><button class="btn ghost" id="ts-save">Save draft</button><button class="btn" id="ts-submit">Submit for approval</button></div></div>`}
+      </div>
+      <div class="panel"><h3>Recent weeks</h3>${table([{ label: 'Week of', render: (h) => date(h.week_start) }, { label: 'Hours', cls: 'n', render: (h) => fmt(h.total_hours) },
+        { label: 'Status', render: (h) => tsPill(h.status) }, { label: 'Note', render: (h) => esc(h.comment || '') },
+        { label: '', render: (h) => `<a href="#/timesheet" data-week="${h.week_start}">Open</a>` }], d.history, { empty: 'No timesheets yet.' })}</div>`);
+    const tbody = content.querySelector('#ts-table tbody');
+    const collect = () => [...tbody.querySelectorAll('tr')].map((tr) => ({
+      project: tr.querySelector('[name=project]').value.trim(), task: tr.querySelector('[name=task]').value.trim(),
+      hours: [0, 1, 2, 3, 4, 5, 6].map((i) => Number(tr.querySelector(`[name=h${i}]`).value || 0)) }));
+    const totals = () => {
+      const entries = collect();
+      let grand = 0;
+      tbody.querySelectorAll('tr').forEach((tr, i) => { const sum = entries[i].hours.reduce((a, b) => a + b, 0); tr.querySelector('.row-total').textContent = fmt(sum); grand += sum; });
+      content.querySelectorAll('[data-day]').forEach((td) => { const i = Number(td.dataset.day); td.textContent = fmt(entries.reduce((a, r) => a + r.hours[i], 0)); });
+      content.querySelector('#ts-grand').textContent = fmt(grand);
+      content.querySelector('#ts-total').textContent = fmt(grand);
+    };
+    const wireRow = (tr) => tr.querySelector('[data-remove]')?.addEventListener('click', () => { if (tbody.rows.length > 1) tr.remove(); else tr.querySelectorAll('input').forEach((x) => { x.value = ''; }); totals(); });
+    tbody.querySelectorAll('tr').forEach(wireRow);
+    tbody.addEventListener('input', totals);
+    totals();
+    document.getElementById('ts-prev').addEventListener('click', () => { tsWeek = shiftWeek(tsWeek, -7); timesheet(); });
+    document.getElementById('ts-next').addEventListener('click', () => { tsWeek = shiftWeek(tsWeek, 7); timesheet(); });
+    document.getElementById('ts-today').addEventListener('click', () => { tsWeek = ''; timesheet(); });
+    content.querySelectorAll('[data-week]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); tsWeek = a.dataset.week; timesheet(); }));
+    if (locked) return;
+    document.getElementById('ts-add').addEventListener('click', () => { tbody.insertAdjacentHTML('beforeend', rowHtml({ project: '', task: '', hours: [0, 0, 0, 0, 0, 0, 0] })); wireRow(tbody.lastElementChild); tbody.lastElementChild.querySelector('input').focus(); });
+    const save = async (btn, submit) => {
+      if (submit && !(await confirmDialog('Submit timesheet?', 'It goes to your manager for approval. You cannot edit it unless it is sent back.', 'Submit'))) return;
+      const r = await act(btn, 'Saving…', () => api(`/api/me/timesheets/${tsWeek}`, { method: 'PUT', json: { entries: collect(), submit } }), submit ? 'Timesheet submitted.' : 'Draft saved.');
+      if (r) timesheet();
+    };
+    document.getElementById('ts-save').addEventListener('click', (e) => save(e.currentTarget, false));
+    document.getElementById('ts-submit').addEventListener('click', (e) => save(e.currentTarget, true));
   }
 
   function reviewDialog(id, name, url, after) {

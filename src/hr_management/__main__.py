@@ -1,7 +1,8 @@
 """Command line:
 
     python -m hr_management [serve] [--host 127.0.0.1] [--port 8000] [--reload]
-    python -m hr_management create-hr --email hr@kairoz.com --name "HR Admin" [--role hr_admin|hr]
+    python -m hr_management create-hr --email hr@kairoz.com --name "HR Admin" [--role hr_admin|hr|admin]
+    python -m hr_management create-admin --email admin@kairoz.com --name "Admin"   # payroll, compliance (KZA…)
     python -m hr_management seed-demo          # demo employees, attendance, payslips (not in production)
     python -m hr_management init-db            # create/upgrade tables and reference data, then exit
     python -m hr_management download-face-models   # face check-in models (~39 MB), once per server
@@ -27,7 +28,10 @@ def main() -> None:
     hr = sub.add_parser("create-hr", help="Create an HR user and print the temporary password.")
     hr.add_argument("--email", required=True)
     hr.add_argument("--name", required=True)
-    hr.add_argument("--role", choices=["hr_admin", "hr"], default="hr_admin")
+    hr.add_argument("--role", choices=["hr_admin", "hr", "admin"], default="hr_admin")
+    adm = sub.add_parser("create-admin", help="Create an administrator (payroll, legal & compliance, accounts, logs).")
+    adm.add_argument("--email", required=True)
+    adm.add_argument("--name", required=True)
     sub.add_parser("seed-demo", help="Load demo data for local trials.")
     sub.add_parser("init-db", help="Create/upgrade tables and reference data.")
     sub.add_parser("download-face-models", help="Download the face check-in models (once per server).")
@@ -68,6 +72,9 @@ def main() -> None:
         print("Face check-in models ready.")
         return
 
+    if args.command == "create-admin":
+        args.command, args.role = "create-hr", "admin"
+
     if args.command in {"create-hr", "seed-demo", "init-db"}:
         from . import db
         from .services.demo import seed_reference_data
@@ -84,7 +91,8 @@ def main() -> None:
             from .services.demo import seed_demo
 
             result = seed_demo()
-            print(f"\nDemo data ready.\n  HR admin : {result['hr']['user_id']} / {result['hr']['password']}")
+            print(f"\nDemo data ready.\n  Admin    : {result['admin']['user_id']} / {result['admin']['password']}"
+                  f"\n  HR admin : {result['hr']['user_id']} / {result['hr']['password']}")
             for emp in result["employees"]:
                 print(f"  Employee : {emp['user_id']} / {emp['password']}  ({emp['name']})")
             print("  (existing demo users keep their passwords; demo employees use Welcome2026)\n")

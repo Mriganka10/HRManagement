@@ -5,8 +5,9 @@ An AI workforce platform with HRMS at its foundation. A single portal for **Kair
 | Who | Signs in with | What they get |
 |---|---|---|
 | **Candidates** | email + one-time code at `/careers` | Apply with a resume and take each round as it unlocks: ATS screen, mock test, AI interview, selection, then onboarding |
-| **Employees** | user ID (`KZE1001`) + password at `/login` | **Check in by face (camera) or fingerprint** with the location at that moment ([docs/CHECK_IN.md](docs/CHECK_IN.md)), leave, attendance, payslips, HR requests, documents, policies, growth, and a context-aware **AI HR assistant**. Managers also get **My team** |
-| **HR / Admin** | user ID (`KZH1001`) + password at `/login` | Dashboard, hiring pipeline, job openings, benchmarking, onboarding, employees, leave, attendance, payroll, service desk, policies, talent search, performance and recruitment intelligence, access, email and audit logs |
+| **Employees** | user ID (`KZE1001`) + password at `/login` | Home with quick actions (check in, apply leave, salary slip, raise a ticket), **Ask Kairoz** assistant, **weekly timesheets** approved by the manager, **check in by face or fingerprint** ([docs/CHECK_IN.md](docs/CHECK_IN.md)), leave, attendance, payslips, helpdesk (HR, IT, Finance & Payroll, Admin desks), documents, policies with acknowledgement, announcements, org view, growth. Managers also get **My team** |
+| **HR** | user ID (`KZH1001`) + password at `/login` | Dashboard, approvals, timesheets, hiring pipeline, job openings, onboarding, benchmarking, calibration, employees, org view, leave, attendance, performance, talent search, helpdesk, announcements, policies |
+| **Admin** | user ID (`KZA1001`) + password at `/login` | Payroll (runs and salary structures), **Legal & Compliance** (statutory calendar, registers, legal documents, policy acknowledgements), staff accounts, email log with a delivery test, audit log ([docs/ADMIN_PORTAL.md](docs/ADMIN_PORTAL.md)) |
 | **New joiners** | temporary onboarding ID (`KZO1001`) + password at `/onboarding/login` | Check the profile made from their resume, upload documents (each tile turns green when accepted), fill the KYC form |
 
 ```
@@ -32,7 +33,7 @@ python -m hr_management download-face-models   # once: face check-in models (~39
 python -m hr_management --reload        # open http://localhost:8000 (camera/fingerprint need "localhost", not 127.0.0.1)
 ```
 
-The demo seed prints its sign-ins. HR is **KZH1001 / KairozHR2026** and employees are **KZE1001–KZE1006 / Welcome2026**. KZE1001 is a manager. Full steps are in [docs/SETUP.md](docs/SETUP.md).
+The demo seed prints its sign-ins. Admin is **KZA1001 / KairozAdmin2026**, HR is **KZH1001 / KairozHR2026** and employees are **KZE1001–KZE1006 / Welcome2026**. KZE1001 is a manager. Full steps are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Folder structure
 
@@ -46,7 +47,7 @@ HRManagement/
 ├── samples/                     # test resumes (one passes the ATS screen, one does not)
 ├── tests/                       # pytest: pipeline rules, hiring→onboarding→employee flow, HRMS features
 └── src/hr_management/
-    ├── __main__.py              # CLI: serve | create-hr | seed-demo | init-db
+    ├── __main__.py              # CLI: serve | create-hr | create-admin | seed-demo | init-db
     ├── web.py                   # FastAPI app factory, middleware, routers, startup seeding
     ├── settings.py              # HRM_* configuration
     ├── db.py, schema.py         # SQLite locally / PostgreSQL on RDS, plain SQL, idempotent schema

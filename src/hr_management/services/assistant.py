@@ -380,7 +380,7 @@ _AR_NAMES = {
     "Address proof letter": "خطاب إثبات عنوان", "Experience letter": "شهادة خبرة",
     "active": "نشط", "probation": "فترة تجربة", "notice": "فترة إشعار", "exited": "غادر",
     "pending": "قيد الانتظار", "approved": "موافق عليه", "rejected": "مرفوض", "cancelled": "ملغى", "open": "مفتوح",
-    "in progress": "قيد التنفيذ", "resolved": "تم الحل", "HR ticket": "تذكرة موارد بشرية", "Reimbursement": "استرداد نفقات",
+    "in progress": "قيد التنفيذ", "resolved": "تم الحل", "HR ticket": "تذكرة موارد بشرية", "Helpdesk ticket": "تذكرة مكتب المساعدة", "Reimbursement": "استرداد نفقات",
     "Document request": "طلب مستند", "Attendance correction": "تصحيح حضور", "Resignation / exit": "استقالة / مغادرة",
 }
 

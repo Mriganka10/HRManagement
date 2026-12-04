@@ -66,6 +66,10 @@ class Settings:
     # --- app
     environment: str = "development"      # development | production
     company_name: str = "Kairoz"
+    # Shown as "Need help?" on sign-in pages and in the portal's help menu
+    support_email: str = "info@kairozcorporation.com"
+    # Name of this tool, shown next to the logo and in page titles ("Kairoz Workspace")
+    product_name: str = "Workspace"
     secret_key: str = "dev-only-change-me"
     public_base_url: str = "http://127.0.0.1:8000"
     timezone: str = "Asia/Kolkata"
@@ -84,6 +88,10 @@ class Settings:
     bootstrap_hr_email: str = ""
     bootstrap_hr_name: str = "HR Administrator"
     bootstrap_hr_password: str = ""
+    # First company administrator (payroll, legal & compliance, accounts, logs): KZA… user ID
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_name: str = "Administrator"
+    bootstrap_admin_password: str = ""
 
     # --- recruitment
     ats_pass_score: float = 75
@@ -136,6 +144,7 @@ class Settings:
     # --- email: "console" | "smtp" | "ses"
     email_backend: str = "console"
     email_from: str = ""
+    email_reply_to: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
@@ -182,6 +191,8 @@ def load_settings() -> Settings:
     return Settings(
         environment=environment,
         company_name=_str("HRM_COMPANY_NAME", "Kairoz"),
+        support_email=_str("HRM_SUPPORT_EMAIL", "info@kairozcorporation.com").lower(),
+        product_name=_str("HRM_PRODUCT_NAME", "Workspace"),
         secret_key=_str("HRM_SECRET_KEY", "dev-only-change-me"),
         public_base_url=_str("HRM_PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/"),
         timezone=_str("HRM_TIMEZONE", "Asia/Kolkata"),
@@ -199,6 +210,9 @@ def load_settings() -> Settings:
         bootstrap_hr_email=_str("HRM_BOOTSTRAP_HR_EMAIL").lower(),
         bootstrap_hr_name=_str("HRM_BOOTSTRAP_HR_NAME", "HR Administrator"),
         bootstrap_hr_password=_str("HRM_BOOTSTRAP_HR_PASSWORD"),
+        bootstrap_admin_email=_str("HRM_BOOTSTRAP_ADMIN_EMAIL").lower(),
+        bootstrap_admin_name=_str("HRM_BOOTSTRAP_ADMIN_NAME", "Administrator"),
+        bootstrap_admin_password=_str("HRM_BOOTSTRAP_ADMIN_PASSWORD"),
         ats_pass_score=_float("HRM_ATS_PASS_SCORE", 75),
         test_pass_percent=_float("HRM_TEST_PASS_PERCENT", 70),
         interview_pass_score=_float("HRM_INTERVIEW_PASS_SCORE", 75),
@@ -239,6 +253,7 @@ def load_settings() -> Settings:
         candidate_link_days=max(1, _int("HRM_CANDIDATE_LINK_DAYS", 14)),
         email_backend=_str("HRM_EMAIL_BACKEND", "smtp" if smtp_host else "console").lower(),
         email_from=_str("HRM_EMAIL_FROM", _str("HRM_SMTP_FROM")),
+        email_reply_to=_str("HRM_EMAIL_REPLY_TO"),
         smtp_host=smtp_host,
         smtp_port=_int("HRM_SMTP_PORT", 587),
         smtp_username=_str("HRM_SMTP_USERNAME"),

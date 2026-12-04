@@ -5,44 +5,51 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/img/favicon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="/static/css/app.css?v={{VERSION}}">
-  <title>Onboarding sign-in | {{COMPANY}}</title>
+  <title>Onboarding | {{COMPANY}} {{PRODUCT}}</title>
 </head>
 <body>
-<div class="auth">
-  <section class="auth-art" aria-label="How onboarding works">
-    <a class="brand" href="/"><img src="/static/img/kairoz-logo-white.png" alt="{{COMPANY}} Corporation" height="40"></a>
-    <div>
-      <h1>Welcome aboard. Three short steps.</h1>
-      <p class="lede">Sign in with the onboarding user ID and password from your email.</p>
-      <ol class="onb-art-steps">
-        <li><b>Check your profile</b><span>We prefilled it from your resume. Correct anything and press OK.</span></li>
-        <li><b>Upload your documents</b><span>Each one turns green when it is accepted.</span></li>
-        <li><b>Fill the KYC form</b><span>Personal and professional details. Then you are done.</span></li>
-      </ol>
+<div class="site">
+  <header class="site-head">
+    <a class="site-brand" href="/"><img src="/static/img/kairoz-logo-teal.png" alt="{{COMPANY}} Corporation" height="38"><span>{{PRODUCT}}</span></a>
+    <div class="site-head-end">
+      <a class="help-link" href="mailto:{{SUPPORT_EMAIL}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6M12 17h.01"/></svg><span><small>Need help?</small><b data-no-i18n>{{SUPPORT_EMAIL}}</b></span></a>
+      {{LANG_PICKER}}
     </div>
-    <p class="faint" style="color:#7fa3a2;margin:0">Already an employee? <a href="/login" style="color:#9fe0df">Sign in to the employee portal</a></p>
-  </section>
-  <section class="auth-panel">
-    <div class="lang-corner">{{LANG_PICKER}}</div>
-    <div class="auth-card">
-      <h2>Onboarding sign-in</h2>
-      <p class="muted">These details only open onboarding. Your employee user ID comes after HR completes the checks.</p>
+  </header>
+  <main class="signin-hero">
+    <section class="signin-intro">
+      <h1>Welcome aboard</h1>
+      <p class="lede">Three steps before your first day.</p>
+      <i class="accent-bar"></i>
+      <ul class="feature-row"><li><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.2-7 8-7s7 2.5 8 7"/></svg></span>Check your profile</li><li><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/></svg></span>Upload documents</li><li><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg></span>Fill the KYC form</li></ul>
+    </section>
+    <section class="signin-card">
+
+      <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.2-7 8-7s7 2.5 8 7"/></svg></div>
+      <h2>Onboarding login</h2>
+      <p class="muted card-sub">Use the onboarding user ID and password from your email.</p>
       <form id="onb-login-form" novalidate>
         <label class="field">Onboarding user ID
-          <input class="input" id="user_id" autocomplete="username" autocapitalize="characters" placeholder="KZO1001" required>
+          <span class="with-icon"><svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16c.6-1.6 1.9-2.4 3.5-2.4s2.9.8 3.5 2.4M14 10h4M14 13h3"/></svg><input class="input" id="user_id" autocomplete="username" autocapitalize="characters" placeholder="e.g. KZO1001" required></span>
         </label>
         <label class="field">Password
-          <input class="input" id="password" type="password" autocomplete="current-password" required>
+          <span class="pw-field with-icon"><svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><input class="input" id="password" type="password" autocomplete="current-password" required><button type="button" class="pw-toggle" aria-label="Show password" title="Show password" aria-pressed="false"><svg class="eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button></span>
         </label>
         <button class="btn" type="submit" id="login-btn">Sign in</button>
       </form>
-      <p class="faint" style="margin-top:22px">Lost the email? Ask HR to resend your onboarding login.</p>
-    </div>
-  </section>
+      <p class="auth-switch">Lost the email? Ask HR to resend your onboarding login.</p>
+        </section>
+  </main>
+  <footer class="site-foot">
+    <img src="/static/img/kairoz-logo-white.png" alt="{{COMPANY}} Corporation" height="28">
+    <span>© {{YEAR}} {{COMPANY}} Corporation</span>
+    <nav><a href="/">All portals</a><a href="/careers">Open roles</a><a href="mailto:{{SUPPORT_EMAIL}}">Contact us</a></nav>
+  </footer>
 </div>
 <script src="/static/js/common.js?v={{VERSION}}"></script>
+<script src="/static/js/auth_ui.js?v={{VERSION}}"></script>
 <script src="/static/js/onboarding.js?v={{VERSION}}"></script>
 </body>
 </html>

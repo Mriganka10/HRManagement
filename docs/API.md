@@ -11,6 +11,8 @@ Candidate codes, staff password sign-in, password change, interface language, si
 | Method | Path | Endpoint |
 |---|---|---|
 | POST | `/api/auth/change-password` | Change Password |
+| POST | `/api/auth/password-reset/request` | `{user_id}` – "Forgot password?": emails a 6-digit code to the account's address. Same answer whether or not the user ID exists |
+| POST | `/api/auth/password-reset/confirm` | `{user_id, code, new_password}` – sets the new password, signs out everywhere |
 | POST | `/api/auth/language` | Set Language — `{"lang": "en" | "ar"}`; sets the `hrm_lang` cookie and, when signed in, saves it on the person |
 | POST | `/api/auth/login` | Login |
 | POST | `/api/auth/logout` | Logout |
@@ -47,21 +49,22 @@ Requires a staff session linked to an employee record. Team endpoints additional
 
 | Method | Path | Endpoint |
 |---|---|---|
+| GET | `/api/me/announcements` | My Announcements |
 | POST | `/api/me/assistant` | Ask |
 | POST | `/api/me/assistant/confirm` | Confirm |
 | GET | `/api/me/attendance` | My Attendance |
-| POST | `/api/me/attendance/check-in` | One-click check-in `{location}` – only when `HRM_CHECKIN_METHODS` includes `button` |
-| GET | `/api/me/check-in/options` | Methods, face set-up status, fingerprint devices, today |
-| POST | `/api/me/check-in/face` | Multipart `straight`, `turned` (JPEG), `latitude`, `longitude`, `accuracy`, `place` |
-| POST | `/api/me/check-in/biometric/options` | WebAuthn request options |
-| POST | `/api/me/check-in/biometric` | `{credential, location: {latitude, longitude, accuracy, place}}` |
-| POST | `/api/me/face/enroll` | Multipart `photo1`–`photo3` |
-| POST | `/api/me/biometric/register/options` | WebAuthn creation options |
-| POST | `/api/me/biometric/register` | `{credential, label}` |
-| DELETE | `/api/me/biometric/{device_id}` | Remove one of my devices |
+| POST | `/api/me/attendance/check-in` | Check In |
 | POST | `/api/me/attendance/check-out` | Check Out |
+| POST | `/api/me/biometric/register` | Biometric Register |
+| POST | `/api/me/biometric/register/options` | Biometric Register Options |
+| DELETE | `/api/me/biometric/{device_id}` | Biometric Remove |
+| POST | `/api/me/check-in/biometric` | Check In Biometric |
+| POST | `/api/me/check-in/biometric/options` | Check In Biometric Options |
+| POST | `/api/me/check-in/face` | Check In Face |
+| GET | `/api/me/check-in/options` | Check In Options |
 | GET | `/api/me/documents` | My Documents |
 | GET | `/api/me/documents/{doc_id}` | Read Document |
+| POST | `/api/me/face/enroll` | Face Enroll |
 | GET | `/api/me/growth` | Growth |
 | GET | `/api/me/home` | Home |
 | GET | `/api/me/leave` | My Leave |
@@ -70,20 +73,25 @@ Requires a staff session linked to an employee record. Team endpoints additional
 | POST | `/api/me/leave/{request_id}/cancel` | Cancel Leave |
 | GET | `/api/me/notifications` | Notifications |
 | POST | `/api/me/notifications/read` | Mark Read |
+| GET | `/api/me/org` | Org |
 | GET | `/api/me/payslips` | Payslips |
 | GET | `/api/me/payslips/{payslip_id}/view` | View Payslip |
 | GET | `/api/me/policies` | Policy List |
+| POST | `/api/me/policies/{policy_id}/acknowledge` | Acknowledge Policy |
 | GET | `/api/me/profile` | Profile |
 | PUT | `/api/me/profile` | Update Profile |
 | GET | `/api/me/requests` | My Requests |
-| POST | `/api/me/requests` | Create Request (multipart; `reimbursement` needs `attachment` = the bill as a PDF) |
+| POST | `/api/me/requests` | Create Request |
 | GET | `/api/me/requests/{request_id}` | Request Detail |
-| GET | `/api/me/requests/{request_id}/attachment` | Open my bill / attachment |
+| GET | `/api/me/requests/{request_id}/attachment` | Request Attachment |
 | POST | `/api/me/requests/{request_id}/cancel` | Request Cancel |
 | POST | `/api/me/requests/{request_id}/comments` | Request Comment |
 | GET | `/api/me/team` | Team |
 | POST | `/api/me/team/leave/{request_id}/decision` | Team Decide |
+| POST | `/api/me/team/timesheets/{sheet_id}/decision` | Team Timesheet Decide |
 | POST | `/api/me/team/{employee_id}/reviews` | Team Review |
+| GET | `/api/me/timesheets` | My Timesheet |
+| PUT | `/api/me/timesheets/{week}` | Save Timesheet |
 
 ## HR – recruitment (`/api/hr/recruitment`)
 
@@ -162,25 +170,32 @@ Signed in with the temporary `KZO####` user ID (separate `hrm_onboarding` cookie
 
 ## HR – people & operations (`/api/hr`)
 
-Requires an HR session (`hr` or `hr_admin`). Creating/resetting administrators requires `hr_admin`.
+Requires an HR session (`hr` or `hr_admin`). Account endpoints here act on employee accounts only.
 
 | Method | Path | Endpoint |
 |---|---|---|
-| GET | `/api/hr/accounts` | Account List |
-| POST | `/api/hr/accounts` | Create Hr Account |
 | POST | `/api/hr/accounts/{account_id}/active` | Set Active |
 | POST | `/api/hr/accounts/{account_id}/reset-password` | Reset Password |
+| GET | `/api/hr/announcements` | Announcement List |
+| POST | `/api/hr/announcements` | Announcement Post |
+| DELETE | `/api/hr/announcements/{item_id}` | Announcement Delete |
+| POST | `/api/hr/announcements/{item_id}/pin` | Announcement Pin |
 | GET | `/api/hr/attendance` | Attendance Day |
+| GET | `/api/hr/attendance-photo/{attendance_id}` | Attendance Photo |
 | GET | `/api/hr/attendance/{employee_id}` | Attendance Month |
-| GET | `/api/hr/audit` | Audit Log |
+| GET | `/api/hr/checkin-setup` | Checkin Setup |
+| DELETE | `/api/hr/checkin-setup/device/{device_id}` | Device Remove |
+| DELETE | `/api/hr/checkin-setup/face/{employee_id}` | Face Reset |
+| GET | `/api/hr/checkin-setup/face/{employee_id}/photo/{index}` | Face Photo |
+| POST | `/api/hr/checkin-setup/face/{employee_id}/review` | Face Review |
 | GET | `/api/hr/dashboard` | Dashboard |
 | GET | `/api/hr/employees` | Employees |
 | POST | `/api/hr/employees` | Add Employee |
 | GET | `/api/hr/employees/{employee_id}` | Employee |
 | PUT | `/api/hr/employees/{employee_id}` | Update Employee |
 | POST | `/api/hr/employees/{employee_id}/documents` | Generate Document |
+| POST | `/api/hr/employees/{employee_id}/resend-credentials` | Resend Credentials |
 | POST | `/api/hr/employees/{employee_id}/reviews` | Save Review |
-| POST | `/api/hr/employees/{employee_id}/salary` | Set Salary |
 | GET | `/api/hr/holidays` | Holidays |
 | POST | `/api/hr/holidays` | Add Holiday |
 | DELETE | `/api/hr/holidays/{holiday_id}` | Delete Holiday |
@@ -189,9 +204,7 @@ Requires an HR session (`hr` or `hr_admin`). Creating/resetting administrators r
 | POST | `/api/hr/leave/{request_id}/decision` | Decide Leave |
 | GET | `/api/hr/notifications` | Hr Notifications |
 | POST | `/api/hr/notifications/read` | Hr Notifications Read |
-| GET | `/api/hr/payroll` | Payroll Overview |
-| POST | `/api/hr/payroll/run` | Run Payroll |
-| GET | `/api/hr/payslips/{payslip_id}/view` | View Payslip |
+| GET | `/api/hr/org` | Org |
 | GET | `/api/hr/performance/due` | Due |
 | GET | `/api/hr/performance/intelligence` | Intelligence |
 | GET | `/api/hr/policies` | Policy List |
@@ -205,6 +218,43 @@ Requires an HR session (`hr` or `hr_admin`). Creating/resetting administrators r
 | POST | `/api/hr/requests/{request_id}/resolve` | Resolve Request |
 | POST | `/api/hr/talent/search` | Talent Search |
 | GET | `/api/hr/talent/skills` | Skill Map |
+| GET | `/api/hr/timesheets` | Timesheet Queue |
+| GET | `/api/hr/timesheets/{sheet_id}` | Timesheet Detail |
+| POST | `/api/hr/timesheets/{sheet_id}/decision` | Timesheet Decide |
+
+## Admin (`/api/admin`)
+
+Requires an Admin session (`admin` role, `KZA…` user IDs). HR sessions get 403.
+
+| Method | Path | Endpoint |
+|---|---|---|
+| GET | `/api/admin/accounts` | Account List |
+| POST | `/api/admin/accounts` | Create Staff Account |
+| POST | `/api/admin/accounts/{account_id}/active` | Set Active |
+| POST | `/api/admin/accounts/{account_id}/reset-password` | Reset Password |
+| GET | `/api/admin/audit` | Audit Log |
+| GET | `/api/admin/compliance` | Compliance Calendar |
+| POST | `/api/admin/compliance` | Compliance Add |
+| POST | `/api/admin/compliance/generate` | Compliance Generate |
+| DELETE | `/api/admin/compliance/{item_id}` | Compliance Delete |
+| PATCH | `/api/admin/compliance/{item_id}` | Compliance Update |
+| GET | `/api/admin/dashboard` | Dashboard |
+| GET | `/api/admin/emails` | Email Log |
+| POST | `/api/admin/emails/test` | Email Test |
+| GET | `/api/admin/employees/{employee_id}/salary` | Salary |
+| POST | `/api/admin/employees/{employee_id}/salary` | Set Salary |
+| GET | `/api/admin/legal-documents` | Legal Documents |
+| POST | `/api/admin/legal-documents` | Legal Document Add |
+| DELETE | `/api/admin/legal-documents/{doc_id}` | Legal Document Delete |
+| POST | `/api/admin/legal-documents/{doc_id}` | Legal Document Update |
+| GET | `/api/admin/legal-documents/{doc_id}/file` | Legal Document File |
+| GET | `/api/admin/notifications` | Admin Notifications |
+| POST | `/api/admin/notifications/read` | Admin Notifications Read |
+| GET | `/api/admin/payroll` | Payroll Overview |
+| POST | `/api/admin/payroll/run` | Run Payroll |
+| GET | `/api/admin/payslips/{payslip_id}/view` | View Payslip |
+| GET | `/api/admin/policies/acknowledgements` | Policy Acknowledgements |
+| GET | `/api/admin/registers/{kind}` | Register |
 
 ## Other
 

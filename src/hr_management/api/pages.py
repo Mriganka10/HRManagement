@@ -4,6 +4,7 @@
 /careers/login    candidate sign-in (email code)      /careers   candidate portal (apply, tests, onboarding)
 /login            employee & HR sign-in (user ID)      /password  set a new password (first sign-in)
 /hr               HR portal                            /me        employee portal
+/admin            Admin portal (payroll, legal & compliance, accounts, logs)
 /onboarding/login onboarding sign-in (temporary KZO… ID) /onboarding  onboarding portal (profile, documents, KYC)
 """
 from __future__ import annotations
@@ -33,7 +34,8 @@ def _proctor_assets() -> str:
 def _page(name: str, request: Request, session: dict | None = None) -> HTMLResponse:
     marks = pipeline.thresholds()
     html = (TEMPLATES / name).read_text(encoding="utf-8")
-    for key, value in {"COMPANY": get_settings().company_name, "ATS": format_score(marks["ats"]), "TEST": format_score(marks["test"]),
+    cfg = get_settings()
+    for key, value in {"COMPANY": cfg.company_name, "SUPPORT_EMAIL": cfg.support_email, "PRODUCT": cfg.product_name, "YEAR": str(db.utcnow().year), "ATS": format_score(marks["ats"]), "TEST": format_score(marks["test"]),
                        "INTERVIEW": format_score(marks["interview"]), "VERSION": __version__, "LANG_PICKER": i18n.picker_html(),
                        "PROCTOR_ASSETS": _proctor_assets() if "{{PROCTOR_ASSETS}}" in html else ""}.items():
         html = html.replace("{{" + key + "}}", value)
@@ -117,8 +119,18 @@ def hr_portal(request: Request, session: dict | None = Depends(auth.optional_ses
     if account["must_change_password"]:
         return _redirect("/password")
     if not auth.is_hr(account):
-        return _redirect("/me")
+        return _redirect(auth.home_for(account))
     return _page("hr.html", request, session)
+
+
+@router.get("/admin")
+def admin_portal(request: Request, session: dict | None = Depends(auth.optional_session)):
+    account = auth.session_account(session)
+    if not account:
+        return _redirect("/login")
+    if not auth.is_admin(account):
+        return _redirect(auth.home_for(account))
+    return _page("admin.html", request, session)
 
 
 @router.get("/me")
@@ -129,5 +141,5 @@ def employee_portal(request: Request, session: dict | None = Depends(auth.option
     if account["must_change_password"]:
         return _redirect("/password")
     if not account.get("employee_id"):
-        return _redirect("/hr")
+        return _redirect(auth.home_for(account))
     return _page("me.html", request, session)

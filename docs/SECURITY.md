@@ -9,6 +9,7 @@
 
 * **Temporary passwords** (onboarding, HR reset, new HR user) are random and 12 characters long. The user must change the password before any other API call works.
 * **Password rules**: at least 10 characters, letters and numbers, not containing the user ID or email, not a common password.
+* **Forgot password?** (self-service, on `/login`): the person enters their user ID and a 6-digit code is emailed to the address HR has on file. The answer on screen is identical whether or not the user ID exists, so the form cannot be used to discover user IDs. The code is stored hashed, is single use, expires after `HRM_OTP_TTL_MINUTES` (10) and is locked after 5 wrong guesses; requesting a new one cancels the old one. Requests are rate-limited per IP and per user ID. A successful reset clears any lockout, signs the account out everywhere, is audited and is confirmed by email. Deactivated accounts get no code.
 * **Sessions**: an HMAC-signed, HTTP-only, `SameSite=Lax` cookie, `Secure` in production, lasting 12 hours.
   - Staff sessions carry the account's `session_version`.
   - A password change, reset or deactivation increments it, which signs the account out everywhere.

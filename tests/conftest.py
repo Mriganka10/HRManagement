@@ -76,6 +76,18 @@ def hr_client(app):
     return client
 
 
+@pytest.fixture
+def admin_client(app):
+    from hr_management import db
+    from hr_management.services.accounts import create_account
+
+    account, _ = create_account(email="admin@kairoz.test", full_name="Arun Admin", role="admin", password=HR_PASSWORD)
+    db.update("accounts", account["id"], {"must_change_password": 0})
+    client = TestClient(app)
+    assert client.post("/api/auth/login", json={"user_id": account["user_id"], "password": HR_PASSWORD}).status_code == 200
+    return client
+
+
 def staff_client(app, user_id: str, password: str, *, change_to: str | None = None) -> TestClient:
     client = TestClient(app)
     response = client.post("/api/auth/login", json={"user_id": user_id, "password": password})

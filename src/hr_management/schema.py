@@ -260,6 +260,35 @@ def statements(postgres: bool) -> list[str]:
             id {pk}, account_id {big} NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
             link TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
         )""",
+        # ------------------------------------------------------------------ announcements & acknowledgements
+        f"""CREATE TABLE IF NOT EXISTS announcements (
+            id {pk}, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'General',
+            pinned INTEGER NOT NULL DEFAULT 0, expires_on TEXT, posted_by TEXT NOT NULL, created_at TEXT NOT NULL
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS policy_acks (
+            id {pk}, policy_id {big} NOT NULL, employee_id {big} NOT NULL, policy_version TEXT NOT NULL,
+            acknowledged_at TEXT NOT NULL, UNIQUE (policy_id, employee_id)
+        )""",
+        # ------------------------------------------------------------------ timesheets (weekly, approved by the manager)
+        f"""CREATE TABLE IF NOT EXISTS timesheets (
+            id {pk}, employee_id {big} NOT NULL, week_start TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+            entries TEXT NOT NULL DEFAULT '[]', total_hours REAL NOT NULL DEFAULT 0, approver_employee_id {big},
+            submitted_at TEXT, decided_by TEXT, decided_at TEXT, comment TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (employee_id, week_start)
+        )""",
+        # ------------------------------------------------------------------ legal & compliance (Admin)
+        f"""CREATE TABLE IF NOT EXISTS compliance_items (
+            id {pk}, category TEXT NOT NULL, title TEXT NOT NULL, period TEXT NOT NULL DEFAULT '',
+            due_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', filed_on TEXT, reference TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE (category, period)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS legal_documents (
+            id {pk}, title TEXT NOT NULL, kind TEXT NOT NULL, party TEXT NOT NULL DEFAULT '',
+            storage_key TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', content_type TEXT NOT NULL DEFAULT '',
+            issued_on TEXT, expires_on TEXT, notes TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
         f"""CREATE TABLE IF NOT EXISTS audit_log (
             id {pk}, actor TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL,
             entity_id TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '{{}}', created_at TEXT NOT NULL
@@ -314,6 +343,9 @@ def statements(postgres: bool) -> list[str]:
         "CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests (status)",
         "CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_id, is_read)",
         "CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log (entity, entity_id)",
+        "CREATE INDEX IF NOT EXISTS idx_timesheets_status ON timesheets (status, approver_employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_compliance_due ON compliance_items (due_date, status)",
+        "CREATE INDEX IF NOT EXISTS idx_legal_expiry ON legal_documents (expires_on)",
         "CREATE INDEX IF NOT EXISTS idx_drive_role ON drive_resumes (role_key, status)",
         "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_app ON onboarding_cases (application_id)",
         "CREATE INDEX IF NOT EXISTS idx_webauthn_account ON webauthn_credentials (account_id)",

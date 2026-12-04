@@ -1,8 +1,27 @@
 # HR portal (`/hr`)
 
-HR staff sign in with a **`KZH####` user ID and password**. There are two roles:
-* `hr_admin`: everything, including creating other administrators.
-* `hr`: everything except creating or resetting administrators.
+HR staff sign in with a **`KZH####` user ID and password** (roles `hr_admin` and `hr`; both see the same HR
+portal). Payroll, Legal & Compliance, staff accounts, the email log and the audit log are in the separate
+**Admin portal** (`/admin`, `KZA####` user IDs): see [ADMIN_PORTAL.md](ADMIN_PORTAL.md).
+
+The sidebar: **Dashboard**, **Approvals**, and menus **Hiring** (Pipeline, Job openings, Onboarding, Benchmarking,
+Calibration), **People** (Employees, Org view, Performance, Talent & skills), **Time & leave** (Leave, Attendance,
+**Timesheets**) and **Workplace** (Helpdesk, Announcements, Policies). The search box also finds employees by name or ID.
+
+* **Timesheets** lists weekly timesheets (Waiting / Approved / Sent back / All). HR can approve or send back any sheet;
+  normally the reporting manager does it from **My team** in the employee portal. Sheets of employees without a
+  manager come to HR. Waiting sheets also appear under **Approvals**.
+
+* **Approvals** lists everything waiting on HR in one place: leave, open helpdesk tickets, face check-in setups,
+  candidates to decide, onboarding and check-ins due.
+* **Helpdesk** (was Service desk) groups tickets by desk: HR, IT, Finance & Payroll, Admin. Employees choose the desk
+  and topic when they raise a ticket; reimbursements go to Finance & Payroll.
+* **Announcements**: post a notice (optionally pinned, with an end date). Every employee is notified and the latest
+  shows as a banner on their home page.
+* **Policies** shows how many employees acknowledged the current version of each policy. Editing a policy asks
+  everyone to acknowledge it again.
+* **Employees → Job & access → Resend credentials** emails a new temporary password and the welcome email again.
+  When the first credentials email fails, HR sees the reason immediately.
 
 The sidebar badges show work that needs attention: candidates awaiting a decision, onboarding forms pending (and onboarding-list candidates whose documents need checking or whose BGV is cleared), leave waiting on HR, open requests, and reviews due.
 

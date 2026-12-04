@@ -1,5 +1,8 @@
-"""HR → People: dashboard, employees (directory, profile, edit, add), HR users,
-talent & skills, performance and recruitment intelligence, generated documents."""
+"""HR → People: dashboard, employees (directory, profile, edit, add, resend credentials),
+talent & skills, performance and recruitment intelligence, generated documents.
+
+Payroll, salary structures, staff accounts, the audit log and the email log are in the
+Admin portal (api/admin.py)."""
 from __future__ import annotations
 
 from typing import Annotated
@@ -7,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends
 
 from .. import auth, db
-from ..services import accounts, documents, insights, leave, payroll, people, performance, service_desk, talent
+from ..services import ServiceError, accounts, documents, insights, leave, people, performance, service_desk, talent
 
 router = APIRouter(prefix="/api/hr", tags=["hr-people"])
 
@@ -25,7 +28,20 @@ def employees(q: str = "", department: str = "", status: str = "", account: dict
 @router.post("/employees")
 def add_employee(payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
     employee, _ = people.create_manual(payload, actor=account)
-    return {"employee": people.view(employee, reveal=True), "message": f"Employee {employee['employee_code']} created; credentials emailed."}
+    delivery = employee.pop("_email", {"sent": False, "error": ""})
+    return {"employee": people.view(employee, reveal=True), "email": delivery,
+            "message": f"Employee {employee['employee_code']} created. " + _email_line(delivery, employee["email"])}
+
+
+def _email_line(delivery: dict, address: str) -> str:
+    if delivery.get("sent"):
+        return f"Credentials emailed to {address}."
+    return f"The credentials email to {address} failed: {delivery.get('error') or 'unknown error'}. Use Resend credentials after fixing it."
+
+
+@router.get("/org")
+def org(account: dict = Depends(auth.require_hr)) -> dict:
+    return {"people": people.org_chart()}
 
 
 @router.get("/employees/{employee_id}")
@@ -37,8 +53,6 @@ def employee(employee_id: int, account: dict = Depends(auth.require_hr)) -> dict
         "employee": people.view(emp, reveal=True),
         "leave_balances": leave.balances(emp, year),
         "leave_requests": leave.list_requests(employee_id=employee_id, limit=20),
-        "salary": payroll.current_structure(employee_id),
-        "payslips": db.fetch_all("SELECT id, period, net_pay, gross FROM payslips WHERE employee_id = ? ORDER BY period DESC LIMIT 12", (employee_id,)),
         "requests": service_desk.list_for(employee_id=employee_id)[:20],
         "reviews": performance.reviews_for(employee_id),
         "documents": documents.for_employee(employee_id),
@@ -52,11 +66,14 @@ def update_employee(employee_id: int, payload: Annotated[dict, Body()], account:
     return {"employee": people.update_by_hr(employee_id, payload, actor=account)}
 
 
-@router.post("/employees/{employee_id}/salary")
-def set_salary(employee_id: int, payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
-    structure = payroll.save_structure(employee_id, float(payload.get("annual_ctc") or 0), monthly_tds=float(payload.get("monthly_tds") or 0),
-                                       effective_from=str(payload.get("effective_from") or ""), actor=account["user_id"])
-    return {"salary": structure}
+@router.post("/employees/{employee_id}/resend-credentials")
+def resend_credentials(employee_id: int, account: dict = Depends(auth.require_hr)) -> dict:
+    """New temporary password + the welcome email again (e.g. the first email never arrived)."""
+    emp = people.get(employee_id)
+    if not emp.get("account_id"):
+        raise ServiceError("This employee has no portal account.", 404)
+    _, delivery = accounts.reset_and_email(int(emp["account_id"]), actor=account, notice="welcome_credentials")
+    return {"email": delivery, "message": _email_line(delivery, emp["email"])}
 
 
 @router.post("/employees/{employee_id}/documents")
@@ -70,24 +87,14 @@ def save_review(employee_id: int, payload: Annotated[dict, Body()], account: dic
                                               competencies=payload.get("competencies") or {}, notes=str(payload.get("notes") or ""), actor=account)}
 
 
-# ---- accounts ----------------------------------------------------------------------------
-
-@router.get("/accounts")
-def account_list(account: dict = Depends(auth.require_hr)) -> dict:
-    rows = db.fetch_all("SELECT * FROM accounts ORDER BY role, user_id")
-    return {"accounts": [accounts.public(row) | {"locked_until": row.get("locked_until")} for row in rows]}
-
-
-@router.post("/accounts")
-def create_hr_account(payload: Annotated[dict, Body()], account: dict = Depends(auth.require_hr)) -> dict:
-    created, _ = people.create_hr_user(payload, actor=account)
-    return {"account": accounts.public(created), "message": f"{created['user_id']} created; credentials emailed."}
-
+# ---- employee portal access (employee accounts only; staff accounts are in Admin) -----------
 
 @router.post("/accounts/{account_id}/reset-password")
 def reset_password(account_id: int, account: dict = Depends(auth.require_hr)) -> dict:
-    accounts.reset_password(account_id, actor=account)
-    return {"ok": True, "message": "A temporary password was emailed to the user."}
+    _, delivery = accounts.reset_and_email(account_id, actor=account)
+    target = db.fetch_one("SELECT email FROM accounts WHERE id = ?", (account_id,)) or {"email": ""}
+    return {"ok": delivery["sent"], "email": delivery,
+            "message": "A temporary password was emailed to the user." if delivery["sent"] else _email_line(delivery, target["email"])}
 
 
 @router.post("/accounts/{account_id}/active")
@@ -127,11 +134,6 @@ def due(account: dict = Depends(auth.require_hr)) -> dict:
 @router.get("/performance/intelligence")
 def intelligence(role: str = "", account: dict = Depends(auth.require_hr)) -> dict:
     return performance.recruitment_intelligence(role)
-
-
-@router.get("/audit")
-def audit_log(account: dict = Depends(auth.require_hr)) -> dict:
-    return {"events": db.fetch_all("SELECT * FROM audit_log ORDER BY id DESC LIMIT 300")}
 
 
 @router.get("/notifications")

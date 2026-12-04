@@ -17,13 +17,22 @@ from ..settings import get_settings
 from . import ServiceError
 
 KINDS = {
-    "ticket": "HR ticket",
+    "ticket": "Helpdesk ticket",
     "reimbursement": "Reimbursement",
     "document": "Document request",
     "attendance_correction": "Attendance correction",
     "exit": "Resignation / exit",
 }
-TICKET_CATEGORIES = ["Payroll", "Leave & attendance", "IT & access", "Benefits & insurance", "Policy question", "Other"]
+# Helpdesk: every ticket goes to one desk. The category is stored as "<Desk>: <topic>".
+DESKS = {
+    "HR": ["Leave & attendance", "Benefits & insurance", "Policy question", "Other"],
+    "IT": ["Laptop & hardware", "Email & accounts", "Software & access", "Network & VPN"],
+    "Finance & Payroll": ["Payslip question", "Tax & declarations", "Reimbursement status", "Bank details"],
+    "Admin": ["ID card & access", "Seating & facilities", "Travel & stay", "Other"],
+}
+TICKET_CATEGORIES = [f"{desk}: {topic}" for desk, topics in DESKS.items() for topic in topics]
+# Categories used before desks existed, mapped to their desk.
+_OLD_DESK = {"Payroll": "Finance & Payroll", "IT & access": "IT"}
 REIMBURSEMENT_CATEGORIES = ["Travel", "Internet & phone", "Meals", "Training & certification", "Medical", "Other"]
 DOCUMENT_TYPES = ["Employment certificate", "Salary certificate", "Address proof letter", "Experience letter"]
 STATUSES = ("open", "in_progress", "approved", "resolved", "rejected", "cancelled")
@@ -105,6 +114,17 @@ def create(employee: dict, *, kind: str, subject: str, description: str = "", ca
     return request
 
 
+def desk_of(row: dict) -> str:
+    kind = row.get("kind")
+    if kind == "reimbursement":
+        return "Finance & Payroll"
+    if kind != "ticket":
+        return "HR"
+    category = row.get("category") or ""
+    head = category.split(":", 1)[0].strip()
+    return head if head in DESKS else _OLD_DESK.get(category, "HR")
+
+
 def get(request_id: int) -> dict:
     row = db.fetch_one(
         """SELECT r.*, e.full_name AS employee_name, e.employee_code, e.department, e.account_id
@@ -112,11 +132,12 @@ def get(request_id: int) -> dict:
     if not row:
         raise ServiceError("Request not found.", 404)
     row["kind_label"] = KINDS.get(row["kind"], row["kind"])
+    row["desk"] = desk_of(row)
     row["comments"] = db.fetch_all("SELECT * FROM request_comments WHERE request_id = ? ORDER BY id", (request_id,))
     return row
 
 
-def list_for(*, employee_id: int | None = None, status: str = "", kind: str = "", limit: int = 300) -> list[dict]:
+def list_for(*, employee_id: int | None = None, status: str = "", kind: str = "", desk: str = "", limit: int = 300) -> list[dict]:
     where, params = [], []
     if employee_id:
         where.append("r.employee_id = ?"); params.append(employee_id)
@@ -134,7 +155,16 @@ def list_for(*, employee_id: int | None = None, status: str = "", kind: str = ""
     rows = db.fetch_all(sql + " ORDER BY r.id DESC LIMIT ?", (*params, limit))
     for row in rows:
         row["kind_label"] = KINDS.get(row["kind"], row["kind"])
-    return rows
+        row["desk"] = desk_of(row)
+    return [r for r in rows if r["desk"] == desk] if desk else rows
+
+
+def desk_counts() -> dict:
+    """Open + in-progress requests per desk (HR service desk filter chips)."""
+    counts = {d: 0 for d in DESKS}
+    for row in list_for(status="active"):
+        counts[row["desk"]] = counts.get(row["desk"], 0) + 1
+    return counts
 
 
 def comment(request_id: int, *, author: str, author_role: str, body: str) -> dict:

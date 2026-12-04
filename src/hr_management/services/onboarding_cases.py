@@ -546,11 +546,12 @@ def create_employee(case_id: int, raw_offer: dict, *, actor: dict) -> dict:
         if db.transition_stage(app_id, (pipeline.SELECTED,), pipeline.HIRED):
             db.add_event(app_id, "hired", actor=actor["user_id"], from_stage=pipeline.SELECTED, to_stage=pipeline.HIRED,
                          detail={"employee_code": employee["employee_code"], "via": "onboarding_list"})
-    notifications.send_template("welcome_credentials", case["email"], application_id=case.get("application_id"),
-                                name=form["full_name"].split(" ")[0], employee_code=employee["employee_code"],
-                                user_id=account["user_id"], password=password)
-    db.audit(actor["user_id"], "onboarding_employee_created", "onboarding_case", case_id, {"employee_code": employee["employee_code"]})
-    return {**detail(case_id), "employee_id": employee["id"]}
+    delivery = notifications.deliver(notifications.render(
+        "welcome_credentials", case["email"], name=form["full_name"].split(" ")[0], employee_code=employee["employee_code"],
+        user_id=account["user_id"], password=password), application_id=case.get("application_id"))
+    db.audit(actor["user_id"], "onboarding_employee_created", "onboarding_case", case_id,
+             {"employee_code": employee["employee_code"], "email_sent": delivery["sent"]})
+    return {**detail(case_id), "employee_id": employee["id"], "credentials_email": delivery}
 
 
 def _copy_documents(case_id: int, employee: dict) -> None:

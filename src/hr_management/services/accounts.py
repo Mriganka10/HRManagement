@@ -1,8 +1,10 @@
-"""Staff accounts: unique user IDs, password login with lockout, password change/reset.
+"""Staff accounts: unique user IDs, password login with lockout, password change/reset,
+and self-service "Forgot password?" with an emailed 6-digit code.
 
 User ID formats (unique, never reused):
 - employees: ``KZE1001``, ``KZE1002`` … (also their Employee ID)
 - HR staff:  ``KZH1001``, ``KZH1002`` …
+- admins:    ``KZA1001``, ``KZA1002`` … (payroll, legal & compliance, accounts, logs)
 """
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ from .. import auth, db, notifications
 from ..settings import get_settings
 from . import ServiceError
 
-PREFIX = {"employee": "KZE", "hr": "KZH", "hr_admin": "KZH"}
+PREFIX = {"employee": "KZE", "hr": "KZH", "hr_admin": "KZH", "admin": "KZA"}
 
 
 def next_user_id(role: str) -> str:
@@ -97,20 +99,84 @@ def change_password(account: dict, current: str, new: str) -> dict:
 
 
 def reset_password(target_id: int, *, actor: dict) -> str:
+    return reset_and_email(target_id, actor=actor)[0]
+
+
+def reset_and_email(target_id: int, *, actor: dict, notice: str = "password_reset") -> tuple[str, dict]:
+    """New temporary password, emailed to the user. Returns (password, email result).
+
+    Admins can reset anyone. HR can reset employees only (the "Resend credentials" button);
+    HR and admin accounts are managed in the Admin portal.
+    """
     target = db.fetch_one("SELECT * FROM accounts WHERE id = ?", (target_id,))
     if not target:
         raise ServiceError("Account not found.", 404)
-    if target["role"] == "hr_admin" and actor["role"] != "hr_admin":
-        raise ServiceError("Only an HR administrator can reset another administrator.", 403)
+    if actor["role"] != "admin" and target["role"] != "employee":
+        raise ServiceError("HR and administrator accounts are managed in the Admin portal.", 403)
     temporary = auth.temporary_password()
     db.update("accounts", target_id, {
         "password_hash": auth.hash_password(temporary), "must_change_password": 1, "failed_logins": 0,
         "locked_until": None, "session_version": int(target["session_version"]) + 1, "updated_at": db.now_iso(),
     })
     db.audit(actor["user_id"], "password_reset", "account", target_id, {"target": target["user_id"]})
-    notifications.send_template("password_reset", target["email"], name=target["full_name"].split(" ")[0],
-                                user_id=target["user_id"], password=temporary)
-    return temporary
+    delivery = notifications.deliver_template(
+        notice, target["email"], name=target["full_name"].split(" ")[0], user_id=target["user_id"], password=temporary,
+        employee_code=target["user_id"])
+    return temporary, delivery
+
+
+# ---- self-service reset ("Forgot password?") --------------------------------------------------
+# The code is stored in the same one-time-code table as candidate sign-in codes, under the key
+# "reset:<user id>" (never a valid email, so the two cannot collide). It is single use, expires
+# after HRM_OTP_TTL_MINUTES and is locked after 5 wrong guesses.
+
+def _reset_key(user_id: str) -> str:
+    return f"reset:{(user_id or '').strip().upper()}"
+
+
+def request_reset(user_id: str, *, lang: str | None = None) -> str | None:
+    """Email a reset code to the account's address. Returns the code (for dev mode) or None.
+
+    The caller always tells the person the same thing, whether or not the user ID exists, so the
+    form cannot be used to find out which user IDs are real.
+    """
+    user_id = (user_id or "").strip().upper()
+    account = db.fetch_one("SELECT * FROM accounts WHERE UPPER(user_id) = ?", (user_id,))
+    if not account or not account["is_active"] or not account.get("email"):
+        return None
+    code = auth.issue_otp(_reset_key(user_id))
+    notifications.send(notifications.render(
+        "password_reset_code", account["email"], lang=lang or account.get("lang") or None,
+        name=account["full_name"].split(" ")[0], user_id=account["user_id"], code=code))
+    db.audit(account["user_id"], "password_reset_requested", "account", account["id"])
+    return code
+
+
+def complete_reset(user_id: str, code: str, new_password: str) -> dict:
+    """Check the emailed code and set the new password. Signs the person out everywhere."""
+    user_id = (user_id or "").strip().upper()
+    code = (code or "").strip()
+    if not code.isdigit() or len(code) != 6:
+        raise ServiceError("Enter the 6-digit code from your email.")
+    account = db.fetch_one("SELECT * FROM accounts WHERE UPPER(user_id) = ?", (user_id,))
+    if not account or not account["is_active"]:
+        raise ServiceError("That code is not correct.")
+    # Check the new password first, so a weak password does not use up the code.
+    problem = auth.password_problem(new_password or "", user_id=account["user_id"], email=account["email"])
+    if problem:
+        raise ServiceError(problem)
+    result = auth.verify_otp(_reset_key(user_id), code)
+    if result != "ok":
+        raise ServiceError({"expired": "That code has expired. Request a new one.",
+                            "locked": "Too many wrong attempts. Request a new code."}.get(result, "That code is not correct."))
+    db.update("accounts", account["id"], {
+        "password_hash": auth.hash_password(new_password), "must_change_password": 0, "failed_logins": 0,
+        "locked_until": None, "session_version": int(account["session_version"]) + 1, "updated_at": db.now_iso(),
+    })
+    db.audit(account["user_id"], "password_reset_self", "account", account["id"])
+    notifications.send(notifications.render("password_changed", account["email"], lang=account.get("lang") or None,
+                                            name=account["full_name"].split(" ")[0], user_id=account["user_id"]))
+    return db.fetch_one("SELECT * FROM accounts WHERE id = ?", (account["id"],))  # type: ignore[return-value]
 
 
 def set_active(target_id: int, active: bool, *, actor: dict) -> None:
@@ -119,6 +185,8 @@ def set_active(target_id: int, active: bool, *, actor: dict) -> None:
         raise ServiceError("Account not found.", 404)
     if target["id"] == actor["id"]:
         raise ServiceError("You cannot deactivate your own account.")
+    if actor["role"] != "admin" and target["role"] != "employee":
+        raise ServiceError("HR and administrator accounts are managed in the Admin portal.", 403)
     db.update("accounts", target_id, {"is_active": int(active), "session_version": int(target["session_version"]) + 1,
                                       "updated_at": db.now_iso()})
     db.audit(actor["user_id"], "account_activated" if active else "account_deactivated", "account", target_id)
@@ -127,6 +195,19 @@ def set_active(target_id: int, active: bool, *, actor: dict) -> None:
 def public(account: dict) -> dict:
     return {key: account.get(key) for key in ("id", "user_id", "email", "full_name", "role", "employee_id",
                                               "must_change_password", "is_active", "last_login_at", "lang")}
+
+
+def bootstrap_admin() -> None:
+    """Create the first company administrator from HRM_BOOTSTRAP_ADMIN_* (once, when no admin exists)."""
+    cfg = get_settings()
+    if not cfg.bootstrap_admin_email or db.fetch_one("SELECT id FROM accounts WHERE role = 'admin'"):
+        return
+    if cfg.is_production and not cfg.bootstrap_admin_password:
+        return
+    account, password = create_account(email=cfg.bootstrap_admin_email, full_name=cfg.bootstrap_admin_name, role="admin",
+                                       password=cfg.bootstrap_admin_password)
+    print(f"\n  First administrator created → user ID {account['user_id']}"
+          f"{'' if cfg.bootstrap_admin_password else f', temporary password {password}'} (must be changed at first sign-in)\n", flush=True)
 
 
 def bootstrap_hr_admin() -> None:

@@ -52,6 +52,7 @@ def dashboard() -> dict:
         "pending": {
             "leave": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending'") or {}).get("n", 0)),
             "leave_hr": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending' AND approver_employee_id IS NULL") or {}).get("n", 0)),
+            "timesheets": int((db.fetch_one("SELECT COUNT(*) AS n FROM timesheets WHERE status = 'submitted'") or {}).get("n", 0)),
             "requests": int((db.fetch_one("SELECT COUNT(*) AS n FROM service_requests WHERE status IN ('open', 'in_progress')") or {}).get("n", 0)),
             "onboarding": int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding WHERE status = 'pending'") or {}).get("n", 0))
                           # onboarding-list candidates waiting for HR: documents to verify, or BGV cleared

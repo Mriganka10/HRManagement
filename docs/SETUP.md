@@ -54,6 +54,7 @@ python -m hr_management seed-demo
 
 | Who | User ID | Password |
 |---|---|---|
+| Admin (payroll, legal & compliance, accounts, logs) | `KZA1001` | `KairozAdmin2026` |
 | HR administrator | `KZH1001` | `KairozHR2026` |
 | Employees (KZE1001 Ananya is a manager) | `KZE1001` … `KZE1006` | `Welcome2026` |
 

@@ -76,11 +76,6 @@ def onboarding_tracker(account: dict = Depends(auth.require_hr)) -> dict:
     return {"onboarding": rows}
 
 
-@router.get("/emails")
-def email_log(account: dict = Depends(auth.require_hr)) -> dict:
-    return {"emails": [e for e in db.emails(limit=300) if e["kind"] != "otp"]}
-
-
 # ---- job openings ------------------------------------------------------------------------
 
 @router.get("/openings")

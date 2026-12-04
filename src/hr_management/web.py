@@ -13,6 +13,7 @@ from . import __version__, db
 from .api import auth as auth_api
 from .api import candidate as candidate_api
 from .api import employee as employee_api
+from .api import admin as admin_api
 from .api import hr_operations, hr_people, hr_recruitment
 from .api import onboarding as onboarding_api
 from .api import pages as pages_api
@@ -83,7 +84,7 @@ def create_app() -> FastAPI:
                             headers={"Cache-Control": "public, max-age=604800, immutable"})
 
     for router in (pages_api.router, auth_api.router, candidate_api.router, employee_api.router,
-                   hr_recruitment.router, hr_people.router, hr_operations.router, onboarding_api.hr, onboarding_api.portal):
+                   hr_recruitment.router, hr_people.router, hr_operations.router, admin_api.router, onboarding_api.hr, onboarding_api.portal):
         app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
