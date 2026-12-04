@@ -136,3 +136,46 @@ def search(query: str, limit: int = 3) -> list[dict]:
             scored.append((score, policy, line))
     scored.sort(key=lambda item: item[0], reverse=True)
     return [{"policy": p["title"], "slug": p["slug"], "passage": line, "score": round(s, 2)} for s, p, line in scored[:limit]]
+
+
+# ---- acknowledgements ----------------------------------------------------------------------
+# An acknowledgement is for one version of a policy (its updated_at). When HR edits a policy,
+# employees are asked to read and acknowledge it again.
+
+def acknowledge(policy_id: int, employee_id: int) -> dict:
+    policy = db.fetch_one("SELECT id, updated_at FROM policies WHERE id = ?", (policy_id,))
+    if not policy:
+        raise ServiceError("Policy not found.", 404)
+    stamp = db.now_iso()
+    if db.fetch_one("SELECT id FROM policy_acks WHERE policy_id = ? AND employee_id = ?", (policy_id, employee_id)):
+        db.execute("UPDATE policy_acks SET policy_version = ?, acknowledged_at = ? WHERE policy_id = ? AND employee_id = ?",
+                   (policy["updated_at"], stamp, policy_id, employee_id))
+    else:
+        db.insert("policy_acks", {"policy_id": policy_id, "employee_id": employee_id, "policy_version": policy["updated_at"],
+                                  "acknowledged_at": stamp})
+    return {"policy_id": policy_id, "acknowledged_at": stamp}
+
+
+def with_ack_status(employee_id: int) -> list[dict]:
+    """Every policy, each with ``acknowledged`` (for its current version) and ``acknowledged_at``."""
+    acks = {r["policy_id"]: r for r in db.fetch_all("SELECT * FROM policy_acks WHERE employee_id = ?", (employee_id,))}
+    rows = []
+    for policy in all_policies():
+        ack = acks.get(policy["id"])
+        current = bool(ack) and ack["policy_version"] == policy["updated_at"]
+        rows.append(policy | {"acknowledged": current, "acknowledged_at": ack["acknowledged_at"] if current else None})
+    return rows
+
+
+def ack_summary() -> list[dict]:
+    """Per policy: how many active employees acknowledged the current version (HR and Admin)."""
+    total = int((db.fetch_one("SELECT COUNT(*) AS n FROM employees WHERE status != 'exited'") or {}).get("n", 0))
+    out = []
+    for policy in all_policies():
+        done = int((db.fetch_one(
+            """SELECT COUNT(*) AS n FROM policy_acks a JOIN employees e ON e.id = a.employee_id
+               WHERE a.policy_id = ? AND a.policy_version = ? AND e.status != 'exited'""",
+            (policy["id"], policy["updated_at"])) or {}).get("n", 0))
+        out.append({"id": policy["id"], "title": policy["title"], "category": policy["category"],
+                    "updated_at": policy["updated_at"], "acknowledged": done, "employees": total})
+    return out

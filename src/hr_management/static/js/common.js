@@ -71,7 +71,7 @@
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const host = document.createElement('div');
     host.className = 'confetti';
-    const colours = ['#008081', '#1a9e6f', '#d99a2b', '#6fd0cf', '#0a4f50'];
+    const colours = ['#007a7a', '#16803c', '#b25e09', '#7cc7c7', '#0b3b3b'];
     for (let i = 0; i < 90; i += 1) {
       const piece = document.createElement('i');
       piece.style.left = `${Math.random() * 100}%`;
@@ -270,6 +270,19 @@
     onboard: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
     audit: '<path d="M9 5H5v16h14V5h-4"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12l2 2 4-4"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    check: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
+    award: '<circle cx="12" cy="9" r="6"/><path d="M8.5 14.2L7 22l5-3 5 3-1.5-7.8"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    chevron: '<path d="M9 6l6 6-6 6"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6M12 17h.01"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
+    timesheet: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5"/><circle cx="16" cy="16" r="3"/><path d="M16 14.8V16l.8.6"/>',
+    megaphone: '<path d="M3 10v4a1 1 0 0 0 1 1h3l6 4V5L7 9H4a1 1 0 0 0-1 1zM17 8a5 5 0 0 1 0 8"/>',
+    rupee: '<path d="M7 4h10M7 8h10M14 20L8 13h2a4 4 0 0 0 0-8"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    scale: '<path d="M12 3v18M7 21h10M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   };
   function icon(name) {
@@ -277,37 +290,192 @@
   }
 
   /* Portal shell: sidebar navigation + top bar; returns the content element. */
-  function shell({ nav, me, subtitle, onNotifications }) {
+  /* Portal frame used by the employee, HR and admin portals.
+     nav: [{ path, label, icon, count }] or [{ label, icon, children: [...] }] for a collapsible menu.
+     search(q): optional, returns extra results [{ label, sub, href }] or [{ label, sub, run }]. */
+  let navLeaves = [];
+  let productName = 'Kairoz Workspace';
+  let searchExtra = null;
+
+  function initials(name) {
+    const parts = String(name || '?').trim().split(/\s+/);
+    return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  }
+
+  function navHtml(items) {
+    const open = JSON.parse(sessionStorage.getItem('hrm-nav-open') || '[]');
+    return items.map((it) => {
+      if (!it.children) {
+        return `<a class="nav-link" href="#${it.path}" data-path="${it.path}">${icon(it.icon)}<span>${esc(it.label)}</span>${it.count ? `<span class="count">${it.count}</span>` : ''}</a>`;
+      }
+      const total = it.children.reduce((n, c) => n + (c.count || 0), 0);
+      const isOpen = open.includes(it.label);
+      return `<div class="nav-parent ${isOpen ? 'open' : ''}" data-label="${esc(it.label)}">
+        <button type="button" class="nav-link nav-toggle" aria-expanded="${isOpen}">${icon(it.icon)}<span>${esc(it.label)}</span>${total ? `<span class="count">${total}</span>` : ''}<i class="caret">${icon('chevron')}</i></button>
+        <div class="nav-children">${it.children.map((c) => `<a class="nav-link sub" href="#${c.path}" data-path="${c.path}"><span>${esc(c.label)}</span>${c.count ? `<span class="count">${c.count}</span>` : ''}</a>`).join('')}</div></div>`;
+    }).join('');
+  }
+
+  function shell({ nav, me, subtitle, onNotifications, search, profileHref = '', footerNote = '' }) {
+    const flat = nav.flatMap((g) => (g.items ? g.items : [g]));  // older { group, items } format still accepted
+    navLeaves = flat.flatMap((it) => (it.children ? it.children.map((c) => ({ ...c, parent: it.label })) : [it]));
+    searchExtra = search || null;
+    if (me.product) productName = me.product;
+    const support = me.support_email || '';
+    const today = new Date().toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     document.body.innerHTML = `<div class="shell">
-      <aside class="sidebar" id="sidebar"><a class="brand" href="#/"><img src="/static/img/kairoz-logo-white.png" alt="Kairoz"></a>
-        ${nav.map((g) => `<nav class="nav-group" aria-label="${esc(g.group)}"><span>${esc(g.group)}</span>${g.items.map((it) => `
-          <a class="nav-link" href="#${it.path}" data-path="${it.path}">${icon(it.icon)}${esc(it.label)}${it.count ? `<span class="count">${it.count}</span>` : ''}</a>`).join('')}</nav>`).join('')}
-        <div class="me"><span class="avatar">${esc((me.full_name || me.email || '?').slice(0, 1).toUpperCase())}</span>
-          <div><b>${esc(me.full_name)}</b><span>${esc(subtitle)}</span></div>
-          <button class="btn link" id="logout" title="Sign out" aria-label="Sign out" style="margin-inline-start:auto;color:#9fc2c1">${icon('logout')}</button></div>
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#/"><img src="/static/img/kairoz-logo-white.png" alt="Kairoz"></a>
+        <div class="side-profile"><span class="avatar lg">${esc(initials(me.full_name))}</span>
+          <div><small>Welcome,</small><b>${esc(me.full_name)}</b><span>${esc(subtitle)}</span></div></div>
+        <nav class="side-nav" aria-label="Main">${navHtml(flat)}</nav>
+        <div class="side-foot">
+          ${support ? `<a class="nav-link" href="mailto:${esc(support)}">${icon('help')}<span>Help & support</span></a>` : ''}
+          <button type="button" class="nav-link" id="logout">${icon('logout')}<span>Sign out</span></button>
+        </div>
       </aside>
-      <div class="portal-main"><header class="portal-top">
-        <div class="row"><button class="icon-btn menu-toggle" id="menu" aria-label="Menu">${icon('menu')}</button><h1 id="page-title"></h1></div>
-        <div class="row" id="top-actions">${window.HRM_LANG ? window.HRM_LANG.picker('portal-lang') : ''}<button class="icon-btn" id="bell" aria-label="Notifications">${icon('bell')}</button></div></header>
-        <main class="portal-content" id="content" tabindex="-1"></main></div></div>
+      <div class="portal-main">
+        <header class="portal-top">
+          <button class="icon-btn menu-toggle" id="menu" aria-label="Menu">${icon('menu')}</button>
+          <div class="search" role="search">${icon('search')}<input id="global-search" type="search" placeholder="Search pages, people, requests…" autocomplete="off" aria-label="Search"><kbd>/</kbd>
+            <div class="search-results" id="search-results" hidden></div></div>
+          <div class="top-end">
+            <span class="today-chip">${icon('calendar')}<span>${esc(today)}</span></span>
+            ${window.HRM_LANG ? window.HRM_LANG.picker('portal-lang') : ''}
+            <button class="icon-btn" id="bell" aria-label="Notifications">${icon('bell')}</button>
+            <div class="user-menu"><button type="button" class="user-chip" id="user-chip" aria-haspopup="true" aria-expanded="false">
+                <span class="avatar">${esc(initials(me.full_name))}</span><span class="who"><b>${esc(me.full_name)}</b><small data-no-i18n>${esc(me.user_id || '')}</small></span>${icon('down')}</button>
+              <div class="user-pop" id="user-pop" hidden>
+                <div class="user-pop-head"><span class="avatar lg">${esc(initials(me.full_name))}</span><div><b>${esc(me.full_name)}</b><small data-no-i18n>${esc(me.user_id || '')}</small><small data-no-i18n>${esc(me.email || '')}</small></div></div>
+                ${profileHref ? `<a href="${profileHref}">${icon('user')}My profile</a>` : ''}
+                <a href="/password">${icon('key')}Change password</a>
+                <button type="button" id="pop-bell">${icon('bell')}Notifications</button>
+                ${support ? `<a href="mailto:${esc(support)}">${icon('help')}Help & support</a>` : ''}
+                <button type="button" class="danger" id="pop-logout">${icon('logout')}Sign out</button>
+              </div></div>
+          </div>
+        </header>
+        <main class="portal-content" tabindex="-1">
+          <div class="page-head" id="page-head"><nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav><h1 id="page-title"></h1></div>
+          <div class="page-body" id="content"></div>
+        </main>
+        <footer class="portal-foot"><span>© ${new Date().getFullYear()} Kairoz Corporation</span>${footerNote ? `<span>${esc(footerNote)}</span>` : ''}
+          ${support ? `<a href="mailto:${esc(support)}">Contact us</a>` : ''}</footer>
+      </div></div>
       <div class="scrim hidden" id="scrim"></div><aside class="drawer" id="drawer" aria-hidden="true"></aside>`;
-    document.getElementById('logout').addEventListener('click', logout);
-    document.getElementById('menu').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('open'));
-    document.getElementById('bell').addEventListener('click', onNotifications);
-    document.getElementById('scrim').addEventListener('click', closeDrawer);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
-    return document.getElementById('content');
+    const $ = (id) => document.getElementById(id);
+    $('logout').addEventListener('click', logout);
+    $('pop-logout').addEventListener('click', logout);
+    $('menu').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+    $('bell').addEventListener('click', onNotifications);
+    $('pop-bell').addEventListener('click', () => { $('user-pop').hidden = true; onNotifications(); });
+    $('scrim').addEventListener('click', closeDrawer);
+    document.querySelectorAll('.nav-toggle').forEach((btn) => btn.addEventListener('click', () => {
+      const parent = btn.closest('.nav-parent');
+      parent.classList.toggle('open');
+      btn.setAttribute('aria-expanded', parent.classList.contains('open'));
+      const openLabels = [...document.querySelectorAll('.nav-parent.open')].map((x) => x.dataset.label);
+      sessionStorage.setItem('hrm-nav-open', JSON.stringify(openLabels));
+    }));
+    const chip = $('user-chip');
+    chip.addEventListener('click', (e) => { e.stopPropagation(); const pop = $('user-pop'); pop.hidden = !pop.hidden; chip.setAttribute('aria-expanded', String(!pop.hidden)); });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.user-menu')) $('user-pop').hidden = true;
+      if (!e.target.closest('.search')) $('search-results').hidden = true;
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeDrawer(); $('user-pop').hidden = true; $('search-results').hidden = true; }
+      if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $('global-search').focus(); }
+    });
+    wireSearch();
+    return $('content');
+  }
+
+  function wireSearch() {
+    const box = document.getElementById('global-search');
+    const list = document.getElementById('search-results');
+    let timer = null;
+    let results = [];
+    const render = () => {
+      list.innerHTML = results.length
+        ? results.map((r, i) => `<a href="${r.href || '#'}" data-i="${i}">${r.icon ? icon(r.icon) : ''}<span><b>${esc(r.label)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span></a>`).join('')
+        : '<div class="empty">No matches.</div>';
+      list.hidden = false;
+      list.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => {
+        const r = results[Number(a.dataset.i)];
+        if (r.run) { e.preventDefault(); r.run(); }
+        list.hidden = true; box.value = '';
+      }));
+    };
+    box.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = box.value.trim().toLowerCase();
+      if (!q) { list.hidden = true; return; }
+      timer = setTimeout(async () => {
+        results = navLeaves.filter((n) => `${n.label} ${n.parent || ''}`.toLowerCase().includes(q))
+          .slice(0, 6).map((n) => ({ label: n.label, sub: n.parent || '', href: `#${n.path}`, icon: n.icon || 'chevron' }));
+        render();
+        if (searchExtra) {
+          try { results = results.concat(await searchExtra(box.value.trim())); render(); } catch (_) { /* keep page matches */ }
+        }
+      }, 180);
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); list.querySelector('a')?.click(); }
+    });
+  }
+
+  function setBadge(count) {
+    const bell = document.getElementById('bell');
+    if (!bell) return;
+    bell.querySelector('.badge')?.remove();
+    bell.querySelector('.dot')?.remove();
+    if (count) bell.insertAdjacentHTML('beforeend', `<span class="badge">${count > 9 ? '9+' : count}</span>`);
   }
 
   function setPage(title, path) {
     document.getElementById('page-title').textContent = title;
-    document.title = `${title} | Kairoz`;
-    document.querySelectorAll('.nav-link').forEach((a) => {
+    document.title = `${title} | ${productName}`;
+    let crumb = '';
+    document.querySelectorAll('.nav-link[data-path]').forEach((a) => {
       const p = a.dataset.path;
-      a.setAttribute('aria-current', (p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`)) ? 'page' : 'false');
+      const active = p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`);
+      a.setAttribute('aria-current', active ? 'page' : 'false');
+      if (active) {
+        const parent = a.closest('.nav-parent');
+        if (parent) { parent.classList.add('open'); crumb = parent.dataset.label; }
+      }
     });
+    // Home pages open with their own welcome banner, so the plain title is hidden there.
+    document.getElementById('page-head').hidden = path === '/';
+    document.getElementById('crumbs').innerHTML = `<a href="#/">Home</a>${crumb ? `<span>${esc(crumb)}</span>` : ''}<span>${esc(title)}</span>`;
     document.getElementById('sidebar').classList.remove('open');
     window.scrollTo(0, 0);
+  }
+
+  /* Donut for a share (0–100), e.g. attendance. */
+  function donut(percent, label, { size = 120, color = 'var(--brand)' } = {}) {
+    const r = 15.915;
+    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+    return `<div class="donut" style="width:${size}px;height:${size}px"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="${r}" fill="none" stroke="var(--line)" stroke-width="3.2"/>
+      <circle cx="18" cy="18" r="${r}" fill="none" stroke="${color}" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${pct} ${100 - pct}" stroke-dashoffset="25"/></svg>
+      <div><b>${pct}%</b><span>${esc(label)}</span></div></div>`;
+  }
+
+  /* Card with a header (icon, title, optional "View all" link). */
+  function card(title, iconName, body, { href = '', link = 'View all', cls = '' } = {}) {
+    return `<section class="card ${cls}"><header><h3>${iconName ? `<span class="card-ic">${icon(iconName)}</span>` : ''}${esc(title)}</h3>${href ? `<a href="${href}">${esc(link)} ${icon('arrow')}</a>` : ''}</header>${body}</section>`;
+  }
+
+  /* Quick-action tiles: [{ label, sub, icon, href | run }]. */
+  function tiles(list) {
+    return `<div class="tiles">${list.map((t, i) => `<a class="tile" href="${t.href || '#'}" data-tile="${i}"><span class="tile-ic">${icon(t.icon)}</span><span><small>${esc(t.sub || '')}</small><b>${esc(t.label)}</b></span><i>${icon('arrow')}</i></a>`).join('')}</div>`;
+  }
+  function wireTiles(root, list) {
+    root.querySelectorAll('[data-tile]').forEach((a) => {
+      const t = list[Number(a.dataset.tile)];
+      if (t.run) a.addEventListener('click', (e) => { e.preventDefault(); t.run(); });
+    });
   }
 
   function openDrawer(html) {
@@ -336,9 +504,20 @@
     return `${blank ? `<option value="">${esc(blank)}</option>` : ''}${items.map((it) => `<option value="${esc(it[valueKey])}" ${String(it[valueKey]) === String(selected) ? 'selected' : ''}>${esc(it[labelKey])}</option>`).join('')}`;
   }
 
+  /* Org chart: people with manager_id -> nested list. Managers outside the list are treated as top level. */
+  function orgTree(people, meId) {
+    const byManager = {};
+    const ids = new Set(people.map((x) => x.id));
+    people.forEach((x) => { const key = x.manager_id && ids.has(x.manager_id) ? x.manager_id : 0; (byManager[key] = byManager[key] || []).push(x); });
+    const node = (x) => `<li><div class="org-node ${x.id === meId ? 'me' : ''}"><span class="avatar">${esc((x.full_name || '?').slice(0, 1))}</span><div><b>${esc(x.full_name)}</b><span>${esc(x.designation || '')}${x.department ? ` · ${esc(x.department)}` : ''}</span></div></div>
+      ${(byManager[x.id] || []).length ? `<ul>${byManager[x.id].map(node).join('')}</ul>` : ''}</li>`;
+    return `<ul class="org-tree">${(byManager[0] || []).map(node).join('')}</ul>`;
+  }
+
   window.HRM = {
     esc, api, toast, busy, act, confetti, confirmDialog, formDialog, formObject, logout, fmt, money, date, time, label, pill,
-    table, bars, dial, animateIn, router, icon, shell, setPage, openDrawer, closeDrawer, options,
+    table, bars, dial, animateIn, router, icon, shell, setPage, openDrawer, closeDrawer, options, orgTree,
+    setBadge, donut, card, tiles, wireTiles, initials,
     STATUS_LABELS, locale: LOCALE, t: (text) => (window.HRM_LANG ? window.HRM_LANG.t(text) : text),
   };
 })();

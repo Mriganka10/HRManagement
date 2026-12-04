@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import re
+import threading
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
 from .models import Resume
+
+# How the resume being parsed on this thread was read: text | columns | ocr.
+_READ = threading.local()
 
 KNOWN_SKILLS = {
     "python",
@@ -353,14 +357,22 @@ def parse_resume(path: str | Path) -> Resume:
         raise FileNotFoundError(f"Resume not found: {resume_path}")
 
     suffix = resume_path.suffix.lower()
+    _READ.method = "text"
     if suffix == ".pdf":
         text = _read_pdf(resume_path)
     elif suffix == ".docx":
         text = _read_docx(resume_path)
     elif suffix in {".txt", ".md"}:
         text = resume_path.read_text(encoding="utf-8")
+    elif suffix in {".png", ".jpg", ".jpeg"}:
+        from .ocr import available, ocr_image
+
+        if not available():
+            raise ValueError("Photos of a resume need text recognition (OCR), which is not enabled on this server. Upload a PDF or DOCX.")
+        text = ocr_image(resume_path)
+        _READ.method = "ocr"
     else:
-        raise ValueError("Supported resume formats are PDF, DOCX, TXT, and MD.")
+        raise ValueError("Supported resume formats are PDF, DOCX, TXT, MD, PNG and JPG.")
 
     normalized = normalize_text(text)
     return Resume(
@@ -369,7 +381,9 @@ def parse_resume(path: str | Path) -> Resume:
         inferred_skills=extract_skills(normalized),
         inferred_roles=extract_roles(normalized),
         sections=extract_sections(normalized),
+        extraction=getattr(_READ, "method", "text"),
     )
+
 
 
 def extract_sections(text: str) -> dict[str, str]:
@@ -964,8 +978,9 @@ def _read_pdf(path: Path) -> str:
         reader = PdfReader(str(path))
     except Exception as exc:
         raise ValueError("The PDF could not be opened. Re-export it as a standard text-based PDF or upload the DOCX version.") from exc
+    columns = _pdf_column_pages(path, len(reader.pages))
     pages: list[str] = []
-    for page in reader.pages:
+    for index, page in enumerate(reader.pages):
         standard_text = ""
         layout_text = ""
         try:
@@ -976,14 +991,99 @@ def _read_pdf(path: Path) -> str:
             layout_text = page.extract_text(extraction_mode="layout") or ""
         except (TypeError, ValueError, KeyError):
             pass
-        pages.append(_select_pdf_extraction(standard_text, layout_text))
+        column_text = columns[index] if index < len(columns) else None
+        if column_text and len(column_text.strip()) >= 0.8 * len(standard_text.strip()):
+            # A two-column page (sidebar designs): read each column top to bottom instead of
+            # across both columns line by line, which interleaves unrelated sentences.
+            pages.append(column_text)
+            _READ.method = "columns"
+        else:
+            pages.append(_select_pdf_extraction(standard_text, layout_text))
     text = "\n".join(pages)
+    if len(text.strip()) < 200:
+        from .ocr import ocr_pdf  # scanned or image-only PDF
+
+        recognised = ocr_pdf(path)
+        if len(recognised.strip()) > len(text.strip()):
+            text = recognised
+            _READ.method = "ocr"
     if not text.strip():
         raise ValueError(
-            "No readable text was found in this PDF. It appears to be scanned or image-only. "
-            "Run OCR or export/upload the original DOCX so the ATS can analyze the resume accurately."
+            "No readable text was found in this PDF. It appears to be scanned or image-only, and text recognition (OCR) "
+            "is not available on this server. Upload the original DOCX or a text-based PDF."
         )
     return text
+
+
+def _pdf_column_pages(path: Path, page_count: int) -> list[str | None]:
+    """Text of each page read column by column when the page has two columns, else None.
+
+    Characters are grouped into lines; a vertical gutter is a position no line crosses while
+    at least a quarter of the lines have text on both sides of it. Lines above the first
+    two-sided line (name and contact header) are kept as a header.
+    """
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return []
+    out: list[str | None] = []
+    try:
+        document = pdfium.PdfDocument(str(path))
+    except Exception:
+        return []
+    try:
+        for index in range(min(page_count, len(document), 6)):
+            page = document[index]
+            try:
+                out.append(_page_columns(page))
+            except Exception:
+                out.append(None)
+    finally:
+        document.close()
+    return out
+
+
+def _page_columns(page) -> str | None:
+    width, height = page.get_size()
+    textpage = page.get_textpage()
+    rows: dict[int, list[tuple[float, float, float, float]]] = {}
+    for i in range(textpage.count_chars()):
+        if not textpage.get_text_range(i, 1).strip():
+            continue
+        left, bottom, right, top = textpage.get_charbox(i)
+        if right - left <= 0:
+            continue
+        rows.setdefault(round((bottom + top) / 6), []).append((left, right, bottom, top))
+    lines = []
+    for boxes in rows.values():
+        boxes.sort()
+        spans: list[list[float]] = []
+        for left, right, _, _ in boxes:
+            if spans and left - spans[-1][1] < 7:
+                spans[-1][1] = max(spans[-1][1], right)
+            else:
+                spans.append([left, right])
+        lines.append({"top": max(b[3] for b in boxes), "spans": spans})
+    if len(lines) < 12:
+        return None
+    scores = []
+    for x in range(int(width * 0.2), int(width * 0.75), 2):
+        crossing = sum(1 for line in lines if any(a < x < b for a, b in line["spans"]))
+        both = sum(1 for line in lines if any(b <= x for _, b in line["spans"]) and any(a >= x for a, _ in line["spans"]))
+        scores.append((x, crossing, both))
+    least = min(c for _, c, _ in scores)
+    candidates = [item for item in scores if item[1] == least]
+    best_both = max(b for _, _, b in candidates)
+    if least > max(2, 0.08 * len(lines)) or best_both < 0.25 * len(lines):
+        return None
+    run = [x for x, c, b in candidates if b >= 0.9 * best_both]
+    gutter = (run[0] + run[-1]) / 2  # middle of the widest clean band
+    two_sided = [line["top"] for line in lines if any(b <= gutter for _, b in line["spans"]) and any(a >= gutter for a, _ in line["spans"])]
+    split = max(two_sided) + 4
+    header = textpage.get_text_bounded(left=0, bottom=split, right=width, top=height) if split < height else ""
+    left_text = textpage.get_text_bounded(left=0, bottom=0, right=gutter, top=split)
+    right_text = textpage.get_text_bounded(left=gutter, bottom=0, right=width, top=split)
+    return "\n".join(part.replace("\r\n", "\n").strip() for part in (header, left_text, right_text) if part and part.strip())
 
 
 def _select_pdf_extraction(standard: str, layout: str) -> str:

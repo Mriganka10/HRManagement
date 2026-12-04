@@ -74,7 +74,7 @@ def test_leave_routes_to_manager_and_updates_balance(app, hr_client):
     assert db.fetch_one("SELECT status FROM attendance WHERE work_date = ?", (start,))["status"] == "on_leave"
 
 
-def test_payroll_lop_and_explanation(app, hr_client):
+def test_payroll_lop_and_explanation(app, hr_client, admin_client):
     emp = _employee(hr_client, "Payal P", "payal@kairoz.test", annual_ctc=600000)
     last = date.today().replace(day=1) - timedelta(days=1)
     period = f"{last.year}-{last.month:02d}"
@@ -84,7 +84,8 @@ def test_payroll_lop_and_explanation(app, hr_client):
         day += timedelta(days=1)
     db.insert("leave_requests", {"employee_id": emp["id"], "leave_type_id": lwp["id"], "start_date": day.isoformat(), "end_date": day.isoformat(),
                                  "days": 1, "half_day": 0, "reason": "", "status": "approved", "created_at": db.now_iso()})
-    r = hr_client.post("/api/hr/payroll/run", json={"period": period}).json()
+    assert hr_client.post("/api/admin/payroll/run", json={"period": period}).status_code == 403  # payroll is Admin only
+    r = admin_client.post("/api/admin/payroll/run", json={"period": period}).json()
     assert r["generated"] >= 1
     slip = db.fetch_one("SELECT * FROM payslips WHERE employee_id = ? AND period = ?", (emp["id"], period))
     assert slip["lop_days"] == 1 and slip["paid_days"] == slip["working_days"] - 1
@@ -136,7 +137,7 @@ def test_assistant_plans_and_requires_confirmation(app, hr_client):
 def test_role_boundaries(app, hr_client):
     emp = _employee(hr_client, "Esha E", "esha@kairoz.test")
     client = _login_new(app, emp)
-    for path in ("/api/hr/dashboard", "/api/hr/employees", "/api/hr/payroll", f"/api/hr/employees/{emp['id']}"):
+    for path in ("/api/hr/dashboard", "/api/hr/employees", "/api/admin/payroll", f"/api/hr/employees/{emp['id']}"):
         assert client.get(path).status_code == 403
     assert client.post(f"/api/hr/accounts/{emp['account_id']}/reset-password").status_code == 403
     assert hr_client.get("/api/hr/talent/skills").status_code == 200
@@ -201,7 +202,7 @@ def test_short_email_name_does_not_block_passwords(app, hr_client):
     assert r.status_code == 200, r.text
 
 
-def test_unplanned_leave_uses_casual_then_earned_then_lwp(app, hr_client):
+def test_unplanned_leave_uses_casual_then_earned_then_lwp(app, hr_client, admin_client):
     from hr_management.services import attendance, leave
 
     emp = _employee(hr_client, "Uma U", "uma@kairoz.test", annual_ctc=600000)
@@ -236,7 +237,7 @@ def test_unplanned_leave_uses_casual_then_earned_then_lwp(app, hr_client):
     view = attendance.month_view(employee, last.year, last.month)
     assert view["summary"]["unplanned_leave"] == 1 and view["summary"]["lwp"] == 1
     # The LWP day is cut from salary.
-    hr_client.post("/api/hr/payroll/run", json={"period": f"{last.year}-{last.month:02d}"})
+    admin_client.post("/api/admin/payroll/run", json={"period": f"{last.year}-{last.month:02d}"})
     slip = db.fetch_one("SELECT * FROM payslips WHERE employee_id = ? AND period = ?", (emp["id"], f"{last.year}-{last.month:02d}"))
     assert slip["lop_days"] == 1
     # Correcting the attendance gives the day back.

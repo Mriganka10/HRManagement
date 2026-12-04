@@ -260,6 +260,35 @@ def statements(postgres: bool) -> list[str]:
             id {pk}, account_id {big} NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
             link TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
         )""",
+        # ------------------------------------------------------------------ announcements & acknowledgements
+        f"""CREATE TABLE IF NOT EXISTS announcements (
+            id {pk}, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'General',
+            pinned INTEGER NOT NULL DEFAULT 0, expires_on TEXT, posted_by TEXT NOT NULL, created_at TEXT NOT NULL
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS policy_acks (
+            id {pk}, policy_id {big} NOT NULL, employee_id {big} NOT NULL, policy_version TEXT NOT NULL,
+            acknowledged_at TEXT NOT NULL, UNIQUE (policy_id, employee_id)
+        )""",
+        # ------------------------------------------------------------------ timesheets (weekly, approved by the manager)
+        f"""CREATE TABLE IF NOT EXISTS timesheets (
+            id {pk}, employee_id {big} NOT NULL, week_start TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+            entries TEXT NOT NULL DEFAULT '[]', total_hours REAL NOT NULL DEFAULT 0, approver_employee_id {big},
+            submitted_at TEXT, decided_by TEXT, decided_at TEXT, comment TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (employee_id, week_start)
+        )""",
+        # ------------------------------------------------------------------ legal & compliance (Admin)
+        f"""CREATE TABLE IF NOT EXISTS compliance_items (
+            id {pk}, category TEXT NOT NULL, title TEXT NOT NULL, period TEXT NOT NULL DEFAULT '',
+            due_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', filed_on TEXT, reference TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE (category, period)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS legal_documents (
+            id {pk}, title TEXT NOT NULL, kind TEXT NOT NULL, party TEXT NOT NULL DEFAULT '',
+            storage_key TEXT NOT NULL DEFAULT '', file_name TEXT NOT NULL DEFAULT '', content_type TEXT NOT NULL DEFAULT '',
+            issued_on TEXT, expires_on TEXT, notes TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""",
         f"""CREATE TABLE IF NOT EXISTS audit_log (
             id {pk}, actor TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL,
             entity_id TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '{{}}', created_at TEXT NOT NULL
@@ -269,6 +298,35 @@ def statements(postgres: bool) -> list[str]:
             id {pk}, feature TEXT NOT NULL, user_email TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL,
             output_tokens INTEGER NOT NULL, cost_usd {real} NOT NULL, ok INTEGER NOT NULL, day TEXT NOT NULL,
             created_at TEXT NOT NULL
+        )""",
+        # ------------------------------------------------------------------ industry-level screening
+        # Camera/microphone monitoring of the mock test and the interview (signals only, no video).
+        f"""CREATE TABLE IF NOT EXISTS assessment_proctor (
+            id {pk}, application_id {big} NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+            warnings INTEGER NOT NULL DEFAULT 0, last_seen {real} NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, UNIQUE (application_id, kind)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS assessment_proctor_events (
+            id {pk}, application_id {big} NOT NULL, kind TEXT NOT NULL, event_id TEXT NOT NULL, signal TEXT NOT NULL,
+            confidence {real}, action TEXT NOT NULL, ts {real} NOT NULL, created_at TEXT NOT NULL,
+            UNIQUE (application_id, kind, event_id)
+        )""",
+        # Which test questions each candidate was served (no repeats; least-exposed questions first).
+        f"""CREATE TABLE IF NOT EXISTS test_question_log (
+            id {pk}, application_id {big} NOT NULL, email TEXT NOT NULL, question_id TEXT NOT NULL, created_at TEXT NOT NULL
+        )""",
+        # Pass marks HR applied from calibration (role_key '' = all openings).
+        f"""CREATE TABLE IF NOT EXISTS pass_marks (
+            id {pk}, stage TEXT NOT NULL, role_key TEXT NOT NULL DEFAULT '', value {real} NOT NULL,
+            source TEXT NOT NULL DEFAULT 'calibration', detail TEXT NOT NULL DEFAULT '{{}}', updated_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (stage, role_key)
+        )""",
+        # Past applicants with known outcomes, used to calibrate the resume pass mark.
+        f"""CREATE TABLE IF NOT EXISTS calibration_samples (
+            id {pk}, role_key TEXT NOT NULL, file_name TEXT NOT NULL, file_key TEXT NOT NULL DEFAULT '',
+            content_hash TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', ats_score {real}, ats_fit {real},
+            detail TEXT NOT NULL DEFAULT '{{}}', error TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (role_key, content_hash)
         )""",
         # ------------------------------------------------------------------ indexes
         "CREATE INDEX IF NOT EXISTS idx_applications_email ON applications (email)",
@@ -285,10 +343,17 @@ def statements(postgres: bool) -> list[str]:
         "CREATE INDEX IF NOT EXISTS idx_requests_status ON service_requests (status)",
         "CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications (account_id, is_read)",
         "CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log (entity, entity_id)",
+        "CREATE INDEX IF NOT EXISTS idx_timesheets_status ON timesheets (status, approver_employee_id)",
+        "CREATE INDEX IF NOT EXISTS idx_compliance_due ON compliance_items (due_date, status)",
+        "CREATE INDEX IF NOT EXISTS idx_legal_expiry ON legal_documents (expires_on)",
         "CREATE INDEX IF NOT EXISTS idx_drive_role ON drive_resumes (role_key, status)",
         "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_app ON onboarding_cases (application_id)",
         "CREATE INDEX IF NOT EXISTS idx_webauthn_account ON webauthn_credentials (account_id)",
         "CREATE INDEX IF NOT EXISTS idx_onboarding_cases_email ON onboarding_cases (email)",
+        "CREATE INDEX IF NOT EXISTS idx_proctor_events_app ON assessment_proctor_events (application_id, kind)",
+        "CREATE INDEX IF NOT EXISTS idx_test_questions_email ON test_question_log (email)",
+        "CREATE INDEX IF NOT EXISTS idx_test_questions_question ON test_question_log (question_id)",
+        "CREATE INDEX IF NOT EXISTS idx_calibration_role ON calibration_samples (role_key)",
     ]
 
 

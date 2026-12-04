@@ -1,7 +1,8 @@
-/* Email → one-time code → signed in. */
+/* Email → one-time code → signed in. Input problems show in red under the field;
+   toasts are only used for answers from the server. */
 (function () {
   'use strict';
-  const { api, toast, busy } = window.HRM;
+  const { api, toast, busy, fieldError, clearErrors } = window.HRM;
   const $ = (id) => document.getElementById(id);
   const digits = Array.from(document.querySelectorAll('.otp-row input'));
   let email = '';
@@ -10,8 +11,10 @@
 
   $('email-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearErrors($('email-form'));
     email = $('email').value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Enter a valid email address.', 'error'); return; }
+    if (!email) { fieldError($('email'), 'Enter your email address.'); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { fieldError($('email'), 'Enter a valid email address, like name@example.com.'); return; }
     busy($('send-btn'), true, 'Sending code…');
     try {
       const data = await api('/api/auth/request-otp', { json: { email } });
@@ -53,8 +56,9 @@
 
   $('code-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearErrors($('code-form'));
     const otp = digits.map((d) => d.value).join('');
-    if (otp.length !== 6) { toast('Enter all 6 digits.', 'error'); return; }
+    if (otp.length !== 6) { fieldError($('otp'), 'Enter all 6 digits of the code.'); return; }
     busy($('verify-btn'), true, 'Signing in…');
     try {
       const data = await api('/api/auth/verify', { json: { email, otp } });
@@ -68,6 +72,7 @@
   });
 
   $('back-btn').addEventListener('click', () => {
+    clearErrors(document);
     $('step-code').classList.add('hidden');
     $('step-email').classList.remove('hidden');
     $('dev-hint').classList.add('hidden');

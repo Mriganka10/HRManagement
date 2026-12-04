@@ -10,9 +10,9 @@ from . import attendance, people, performance
 FUNNEL = [
     ("Applied", None),
     ("Shortlisted (ATS)", {pipeline.TEST_PENDING, pipeline.TEST_IN_PROGRESS, pipeline.TEST_REJECTED, pipeline.INTERVIEW_PENDING,
-                           pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_REJECTED, pipeline.INTERVIEW_PASSED,
+                           pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_REVIEW, pipeline.INTERVIEW_REJECTED, pipeline.INTERVIEW_PASSED,
                            pipeline.SELECTED, pipeline.NOT_SELECTED, pipeline.HIRED}),
-    ("Passed mock test", {pipeline.INTERVIEW_PENDING, pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_REJECTED,
+    ("Passed mock test", {pipeline.INTERVIEW_PENDING, pipeline.INTERVIEW_IN_PROGRESS, pipeline.INTERVIEW_REVIEW, pipeline.INTERVIEW_REJECTED,
                           pipeline.INTERVIEW_PASSED, pipeline.SELECTED, pipeline.NOT_SELECTED, pipeline.HIRED}),
     ("Cleared interview", {pipeline.INTERVIEW_PASSED, pipeline.SELECTED, pipeline.NOT_SELECTED, pipeline.HIRED}),
     ("Selected", {pipeline.SELECTED, pipeline.HIRED}),
@@ -52,11 +52,14 @@ def dashboard() -> dict:
         "pending": {
             "leave": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending'") or {}).get("n", 0)),
             "leave_hr": int((db.fetch_one("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'pending' AND approver_employee_id IS NULL") or {}).get("n", 0)),
+            "timesheets": int((db.fetch_one("SELECT COUNT(*) AS n FROM timesheets WHERE status = 'submitted'") or {}).get("n", 0)),
             "requests": int((db.fetch_one("SELECT COUNT(*) AS n FROM service_requests WHERE status IN ('open', 'in_progress')") or {}).get("n", 0)),
             "onboarding": int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding WHERE status = 'pending'") or {}).get("n", 0))
                           # onboarding-list candidates waiting for HR: documents to verify, or BGV cleared
                           + int((db.fetch_one("SELECT COUNT(*) AS n FROM onboarding_cases WHERE status IN ('submitted', 'bgv_cleared')") or {}).get("n", 0)),
-            "awaiting_decision": stages.get(pipeline.INTERVIEW_PASSED, 0),
+            # Interviews under HR review count too: nobody is rejected until HR has looked.
+            "awaiting_decision": stages.get(pipeline.INTERVIEW_PASSED, 0) + stages.get(pipeline.INTERVIEW_REVIEW, 0),
+            "interview_reviews": stages.get(pipeline.INTERVIEW_REVIEW, 0),
             "reviews_due": len(performance.due_reviews()),
             "face_approvals": int((db.fetch_one("SELECT COUNT(*) AS n FROM face_profiles WHERE status = 'pending'") or {}).get("n", 0)),
         },

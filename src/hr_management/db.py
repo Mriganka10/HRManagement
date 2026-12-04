@@ -25,7 +25,7 @@ _init_lock = threading.Lock()
 JSON_COLUMNS = {
     "ats_report", "questions", "topics", "answers", "scorecard", "integrity", "report", "detail",
     "skills", "education", "experience", "certifications", "prefill", "form", "components",
-    "earnings", "deductions", "payload", "competencies", "profile", "kyc", "offer", "embeddings", "photo_keys", "transports",
+    "earnings", "deductions", "payload", "competencies", "profile", "kyc", "offer", "embeddings", "photo_keys", "transports", "entries",
 }
 
 

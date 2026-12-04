@@ -7,8 +7,8 @@
   const state = { me: null, roles: [], thresholds: {}, apps: [], currentId: null, view: 'app' };
 
   const AFTER_INTERVIEW = ['interview_passed', 'selected', 'not_selected', 'hired'];
-  const PASSED_ATS = ['test_pending', 'test_in_progress', 'test_rejected', 'interview_pending', 'interview_in_progress', 'interview_rejected', ...AFTER_INTERVIEW];
-  const PASSED_TEST = ['interview_pending', 'interview_in_progress', 'interview_rejected', ...AFTER_INTERVIEW];
+  const PASSED_ATS = ['test_pending', 'test_in_progress', 'test_rejected', 'interview_pending', 'interview_in_progress', 'interview_review', 'interview_rejected', ...AFTER_INTERVIEW];
+  const PASSED_TEST = ['interview_pending', 'interview_in_progress', 'interview_review', 'interview_rejected', ...AFTER_INTERVIEW];
 
   document.getElementById('logout-btn').addEventListener('click', logout);
 
@@ -19,6 +19,7 @@
       state.me = me;
       state.roles = roles.roles;
       state.thresholds = roles.thresholds;
+      state.proctoring = Boolean(roles.proctoring);
       state.apps = apps.applications;
       document.getElementById('me-email').textContent = me.email;
       document.getElementById('me-avatar').textContent = me.email.slice(0, 1).toUpperCase();
@@ -75,8 +76,8 @@
             </div>
             <div class="drop" id="drop" tabindex="0" role="button" aria-label="Upload resume">
               <strong id="drop-title">Drop your resume here or click to browse</strong>
-              <span class="faint" id="drop-sub">PDF, DOCX, TXT or MD – up to 5 MB</span>
-              <input type="file" id="file" name="resume" accept=".pdf,.docx,.txt,.md" hidden>
+              <span class="faint" id="drop-sub">PDF, DOCX, TXT, MD, or a photo (JPG/PNG) – up to 5 MB</span>
+              <input type="file" id="file" name="resume" accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden>
             </div>
             <button class="btn" type="submit" id="apply-btn" disabled>Submit application</button>
           </form>
@@ -169,7 +170,7 @@
     const list = [
       { name: 'Resume screen', note: atsNote, cls: s === 'ats_rejected' ? 'stopped' : PASSED_ATS.includes(s) ? 'done' : 'current' },
       { name: 'Mock test', note: PASSED_ATS.includes(s) ? testNote : '', cls: s === 'test_rejected' ? 'stopped' : PASSED_TEST.includes(s) ? 'done' : ['test_pending', 'test_in_progress'].includes(s) ? `current ${s === 'test_pending' ? 'action' : ''}` : '' },
-      { name: 'Interview', note: PASSED_TEST.includes(s) ? ivNote : '', cls: s === 'interview_rejected' ? 'stopped' : AFTER_INTERVIEW.includes(s) ? 'done' : ['interview_pending', 'interview_in_progress'].includes(s) ? `current ${s === 'interview_pending' ? 'action' : ''}` : '' },
+      { name: 'Interview', note: s === 'interview_review' ? 'Being reviewed' : PASSED_TEST.includes(s) ? ivNote : '', cls: s === 'interview_rejected' ? 'stopped' : AFTER_INTERVIEW.includes(s) ? 'done' : ['interview_pending', 'interview_in_progress', 'interview_review'].includes(s) ? `current ${s === 'interview_pending' ? 'action' : ''}` : '' },
       { name: 'Selection', note: s === 'interview_passed' ? 'HR is deciding' : ['selected', 'hired'].includes(s) ? 'Selected' : '', cls: s === 'not_selected' ? 'stopped' : ['selected', 'hired'].includes(s) ? 'done' : s === 'interview_passed' ? 'current' : '' },
       { name: 'Onboarding', note: s === 'hired' ? `Employee ${(app.onboarding || {}).employee_code || ''}` : s === 'selected' ? (app.source === 'drive' ? 'HR will contact you' : 'Form pending') : '', cls: s === 'hired' ? 'finished' : s === 'selected' ? 'current action' : '' },
     ];
@@ -197,6 +198,7 @@
       test_rejected: ['rejected', 'Thank you for taking the mock test', `Your score was below the ${fmt(t.test)}% needed for the interview round, so we are not moving forward this time.`, ''],
       interview_rejected: ['rejected', 'Thank you for attending the interview', `Your interview score was below ${fmt(t.interview)}, so we are not moving forward this time. We appreciate the effort you put into every round.`, ''],
       interview_passed: ['active', 'Thank you for attending the interview', 'You cleared every round. Our HR team is reviewing your results and will share the next steps soon.', ''],
+      interview_review: ['active', 'Thank you for attending the interview', 'Our hiring team is reviewing your answers personally. We will email you the outcome soon; you do not need to do anything now.', ''],
       selected: ['passed', `Congratulations, you have been selected as ${role}`, 'Complete your onboarding form. Most of it is already filled in from your resume; check every field, correct anything that is wrong and add the remaining details. Your employee user ID and password arrive by email once you submit.', '<button class="btn" data-act="onboarding">Complete onboarding</button>'],
       not_selected: ['rejected', 'Thank you for your time', 'After reviewing all rounds, we are not moving forward with your application this time.', ''],
       hired: ['passed', `Welcome to Kairoz! You are now an employee`, `Your employee ID is ${esc((app.onboarding || {}).employee_code || '')} and you join on ${date((app.onboarding || {}).date_of_joining)}. Your user ID and temporary password were emailed to you.`, '<a class="btn" href="/login?as=employee">Go to the employee portal</a>'],
@@ -209,7 +211,7 @@
     }
     const [tone, title, text, action] = bands[s] || bands.screening;
     return `<div class="stage-band ${tone}"><div><h3>${title}</h3><p>${text}</p>
-      ${['ats_rejected', 'test_rejected', 'interview_rejected', 'interview_passed', 'test_pending', 'interview_pending', 'selected', 'not_selected', 'hired'].includes(s) ? '<p class="faint" style="margin-top:.5rem">We have emailed you this update.</p>' : ''}</div>${action}</div>`;
+      ${['ats_rejected', 'test_rejected', 'interview_rejected', 'interview_review', 'interview_passed', 'test_pending', 'interview_pending', 'selected', 'not_selected', 'hired'].includes(s) ? '<p class="faint" style="margin-top:.5rem">We have emailed you this update.</p>' : ''}</div>${action}</div>`;
   }
 
   function list(items, empty) {
@@ -221,8 +223,9 @@
     const ats = app.ats;
     if (!ats) return '';
     const passed = Number(ats.score) >= Number(app.thresholds.ats);
+    const readAs = ats.extraction === 'ocr' ? ' Your resume was read with text recognition (scan or photo).' : ats.extraction === 'columns' ? ' Your two-column layout was read column by column.' : '';
     return `<section class="panel"><h2>Resume screen</h2>
-      <p class="muted" style="margin-top:.4rem">Scored against the ${esc(app.role_title)} requirements.</p>
+      <p class="muted" style="margin-top:.4rem">Scored against the ${esc(app.role_title)} requirements, mainly on your skills and experience.${readAs}</p>
       <div class="results">${dial(ats.score, app.thresholds.ats, passed ? '#1a9e6f' : '#d4524d')}
         <div class="bars">${(ats.score_breakdown || []).map((b) => `<div class="bar-row"><header><span>${esc(b.name)}</span><span>${b.points} / ${b.max}</span></header>
           <div class="bar"><i data-w="${Math.round((b.points / b.max) * 100)}%"></i></div></div>`).join('')}
@@ -248,6 +251,7 @@
   function interviewSection(app) {
     const iv = app.interview;
     if (!iv || !iv.summary) return '';
+    if (app.stage.key === 'interview_review') return '';  // no score is shown while HR reviews it
     const sum = iv.summary;
     const passed = Number(sum.score) >= Number(app.thresholds.interview);
     return `<section class="panel"><h2>Interview</h2>
@@ -298,19 +302,89 @@
     leaveGuard = null;
   }
 
+  // ------------------------------------------------------------------ camera monitoring
+  // Both assessments need the camera and microphone on when HR enabled monitoring
+  // (HRM_PROCTORING=camera). Detection runs in this browser; only events reach the server.
+  let monitor = null;
+
+  function cameraCheck(app, kind) {
+    return new Promise((resolve) => {
+      const what = kind === 'mock_test' ? 'mock test' : 'interview';
+      enterFocus(`
+        <div class="focus-bar"><div><h3 id="focus-title">Camera check – ${esc(app.role_title)} ${what}</h3>
+          <span class="faint">Your camera and microphone stay on during the ${what}. Video is checked on this device and never uploaded.</span></div>
+          <button class="btn ghost" id="cam-cancel">Cancel</button></div>
+        <div class="focus-body"><div class="question-card cam-check">
+          <video id="cam-video" class="proctor-video" playsinline muted></video>
+          <ul class="cam-rules">
+            <li>Sit alone in a quiet, well-lit place, facing the camera.</li>
+            <li>Keep phones and other screens out of view.</li>
+            <li>The ${what} runs in fullscreen. Leaving the tab or fullscreen, another face or no face in view each count as a warning.</li>
+            <li>The last warning ends the ${what}; your saved answers are then submitted for review.</li>
+          </ul>
+          <p class="cam-status" id="cam-status" role="status">Turn on your camera and microphone to begin.</p>
+          <div class="row"><button class="btn" id="cam-on">Turn on camera</button><button class="btn mint" id="cam-start" disabled>Start ${what}</button></div>
+        </div></div>`);
+      const video = document.getElementById('cam-video');
+      const status = (text) => { const node = document.getElementById('cam-status'); if (node) node.textContent = text; };
+      if (monitor) monitor.destroy();
+      monitor = new window.HRM.Proctor(video, { onStatus: status, onEnded: () => { cleanupMonitor(); exitFocus(); refresh(app.id); } });
+      document.getElementById('cam-cancel').addEventListener('click', () => { cleanupMonitor(); exitFocus(); resolve(false); });
+      document.getElementById('cam-on').addEventListener('click', async (e) => {
+        const button = e.currentTarget;
+        busy(button, true, 'Checking…');
+        try {
+          await monitor.enable();
+          document.getElementById('cam-start').disabled = false;
+          button.textContent = 'Check again';
+        } catch (error) { status(error.message); }
+        busy(button, false);
+      });
+      document.getElementById('cam-start').addEventListener('click', async () => {
+        try { await monitor.enterFullscreen(); } catch (error) { status(error.message); return; }
+        resolve(true);
+      });
+    });
+  }
+
+  function cleanupMonitor() { if (monitor) { monitor.destroy(); monitor = null; } }
+
+  function cameraBadge() {
+    // A small live preview stays in the corner so the candidate knows monitoring is on.
+    if (!monitor || !monitor.stream) return;
+    const pip = document.createElement('video');
+    pip.className = 'proctor-pip'; pip.muted = true; pip.playsInline = true; pip.srcObject = monitor.stream;
+    pip.setAttribute('aria-label', 'Your camera');
+    focus.appendChild(pip);
+    pip.play().catch(() => {});
+  }
+
+  async function startWithMonitoring(app, kind, path, button) {
+    const needs = state.proctoring;
+    if (needs) {
+      const ok = await cameraCheck(app, kind);
+      if (!ok) return null;
+    }
+    busy(button, true, kind === 'mock_test' ? 'Preparing your test…' : 'Preparing questions…');
+    try {
+      const data = await api(path, { json: { proctor_ready: Boolean(needs) } });
+      busy(button, false);
+      return data;
+    } catch (error) {
+      toast(error.message, 'error'); busy(button, false); cleanupMonitor(); exitFocus(); await refresh(app.id); return null;
+    }
+  }
+
   // ------------------------------------------------------------------ mock test
   async function openTest(app, button) {
     if (app.stage.key === 'test_pending') {
       const ok = await confirmDialog('Start the mock test?', 'The timer starts as soon as you begin and keeps running if you close the tab. Your answers are saved as you go.', 'Start now');
       if (!ok) return;
     }
-    busy(button, true, 'Preparing your test…');
-    let test;
-    try { test = (await api(`/api/applications/${app.id}/test/start`, { method: 'POST' })).test; } catch (error) {
-      toast(error.message, 'error'); busy(button, false); await refresh(app.id); return;
-    }
-    busy(button, false);
-    runTest(app, test);
+    const data = await startWithMonitoring(app, 'mock_test', `/api/applications/${app.id}/test/start`, button);
+    if (!data) return;
+    if (monitor && data.test.proctoring) monitor.activate(app.id, 'mock_test');
+    runTest(app, data.test);
   }
 
   function runTest(app, test) {
@@ -347,7 +421,12 @@
 
     const autosave = () => {
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => api(`/api/applications/${app.id}/test/autosave`, { json: { answers, integrity } }).catch(() => {}), 800);
+      saveTimer = setTimeout(async () => {
+        try {
+          const saved = await api(`/api/applications/${app.id}/test/autosave`, { json: { answers, integrity } });
+          if (saved.ended) { submitted = true; clearInterval(clock); cleanup(); await refresh(app.id); toast('The test was stopped by camera monitoring. Your saved answers were submitted.', 'error'); }
+        } catch (_) { /* next save retries */ }
+      }, 800);
     };
     const onVisibility = () => { if (document.hidden) { integrity.tab_switches += 1; autosave(); } };
     const onCopy = (e) => { integrity.copy_attempts += 1; e.preventDefault(); };
@@ -423,9 +502,11 @@
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('keydown', onKey);
       focus.removeEventListener('copy', onCopy);
+      cleanupMonitor();
       exitFocus();
     }
     document.getElementById('submit-test').addEventListener('click', () => submit(false));
+    cameraBadge();
     draw();
     remaining += 1; tick();  // paint the clock immediately (and auto-submit if time already ran out)
     if (!submitted) clock = setInterval(tick, 1000);
@@ -437,13 +518,10 @@
       const ok = await confirmDialog('Start the interview?', 'You will get a set of questions for this role. Answers are saved after each question, so you can take your time.', 'Start interview');
       if (!ok) return;
     }
-    busy(button, true, 'Preparing questions…');
-    let interview;
-    try { interview = (await api(`/api/applications/${app.id}/interview/start`, { method: 'POST' })).interview; } catch (error) {
-      toast(error.message, 'error'); busy(button, false); await refresh(app.id); return;
-    }
-    busy(button, false);
-    runInterview(app, interview);
+    const data = await startWithMonitoring(app, 'mock_interview', `/api/applications/${app.id}/interview/start`, button);
+    if (!data) return;
+    if (monitor && data.interview.proctoring) monitor.activate(app.id, 'mock_interview');
+    runInterview(app, data.interview);
   }
 
   function runInterview(app, interview) {
@@ -468,7 +546,12 @@
         <section class="question-card" id="iv-card" aria-live="polite"></section>
       </div></div>`);
 
-    const save = () => api(`/api/applications/${app.id}/interview/autosave`, { json: { answers: { [qs[index].id]: answers[qs[index].id] || '' }, integrity } }).catch(() => {});
+    const save = async () => {
+      try {
+        const saved = await api(`/api/applications/${app.id}/interview/autosave`, { json: { answers: { [qs[index].id]: answers[qs[index].id] || '' }, integrity } });
+        if (saved.monitoring_ended) { finished = true; await finishNow(); }
+      } catch (_) { /* next save retries */ }
+    };
     const onVisibility = () => { if (document.hidden) integrity.tab_switches += 1; };
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -504,7 +587,7 @@
       document.getElementById('iv-card').innerHTML = `
         <div class="q-meta"><span class="pill">Question ${index + 1} of ${qs.length}</span><span class="pill">${esc(q.category)}</span></div>
         <div class="q-text">${esc(code ? (coding.title || 'Coding question') : q.question)}</div>
-        ${code ? `<p class="muted" style="margin-top:.6rem">${esc(coding.statement || q.question)}</p>
+        ${code ? `<p class="muted" style="margin-top:.6rem" data-no-i18n>${esc(coding.statement || q.question)}</p>
           ${(coding.examples || []).map((ex) => `<div class="example">Input: ${esc(ex.input)}<br>Output: ${esc(ex.output)}</div>`).join('')}
           ${(coding.constraints || []).length ? `<p class="faint" style="margin-top:.6rem">${coding.constraints.map(esc).join('<br>')}</p>` : ''}
           ${coding.complexity_hint ? `<p class="faint">${esc(coding.complexity_hint)}</p>` : ''}` : ''}
@@ -514,9 +597,12 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn ghost small" id="replay">Repeat question</button>
             ${!code && Recognition ? '<button class="btn ghost small mic" id="mic">Speak answer</button>' : ''}
+            ${code && coding.runnable ? '<button class="btn ghost small" id="run-tests">Run sample tests</button>' : ''}
           </div>
           <span class="faint" id="wc"></span>
         </div>
+        ${code ? `<div class="run-result" id="run-result" aria-live="polite">${coding.runnable ? '' : '<p class="faint">This language is not run here; your code is reviewed after you finish.</p>'}</div>
+          <p class="faint" style="margin:.4rem 0 0">Sample tests use the examples above. After you finish, your code also runs against hidden tests, including a large input that checks efficiency.</p>` : ''}
         <div class="q-nav">
           <button class="btn ghost" id="prev" ${index === 0 ? 'disabled' : ''}>Previous</button>
           ${index < qs.length - 1 ? '<button class="btn" id="next">Save and continue</button>' : '<button class="btn mint" id="finish">Finish interview</button>'}
@@ -532,6 +618,8 @@
       document.getElementById('replay').addEventListener('click', () => speak(code ? `${coding.title}. ${coding.statement}` : q.question));
       const mic = document.getElementById('mic');
       if (mic) mic.addEventListener('click', () => toggleMic(mic, box, q));
+      const runButton = document.getElementById('run-tests');
+      if (runButton) runButton.addEventListener('click', () => runSamples(runButton, q));
       document.getElementById('prev').addEventListener('click', () => { save(); index -= 1; draw(); });
       const next = document.getElementById('next');
       if (next) next.addEventListener('click', () => { save(); index += 1; draw(); });
@@ -540,6 +628,22 @@
       speak(code ? `Coding question. ${coding.title}. ${coding.statement}` : q.question);
       if (!voiceOn) setOrb('', 'Your turn');
       box.focus();
+    }
+
+    async function runSamples(button, q) {
+      const out = document.getElementById('run-result');
+      busy(button, true, 'Running…');
+      try {
+        const { result } = await api(`/api/applications/${app.id}/interview/run`, { json: { question_id: q.id, code: answers[q.id] || '' } });
+        if (!result.executed) { out.innerHTML = `<p class="faint">${esc(result.reason || 'Could not run the code.')}</p>`; }
+        else {
+          const rows = (result.cases || []).map((c, i) => `<li class="${c.passed ? 'ok' : 'no'}"><b>${c.passed ? '✓' : '✕'} Sample ${i + 1}</b>
+            ${c.passed ? '' : `<div class="faint" data-no-i18n>${esc(c.error || 'Wrong answer')}${c.got !== undefined ? ` – got ${esc(JSON.stringify(c.got))}, expected ${esc(JSON.stringify(c.expected))}` : ''}</div>`}</li>`).join('');
+          out.innerHTML = `<p><b>${result.passed} of ${result.total} sample tests passed</b></p>${result.error ? `<pre class="code" data-no-i18n><code>${esc(result.error)}</code></pre>` : ''}<ul class="run-cases">${rows}</ul>
+            ${result.stdout ? `<details><summary>Printed output</summary><pre class="code" data-no-i18n><code>${esc(result.stdout)}</code></pre></details>` : ''}`;
+        }
+      } catch (error) { out.innerHTML = `<p class="faint">${esc(error.message)}</p>`; }
+      busy(button, false);
     }
 
     function toggleMic(button, box, q) {
@@ -570,22 +674,28 @@
       const ok = await confirmDialog('Finish the interview?', empty ? `${empty} question(s) have no answer yet. You cannot change answers after finishing.` : 'Your answers will be scored and you cannot change them afterwards.', 'Finish interview');
       if (!ok) return;
       finished = true;
+      await finishNow();
+    }
+
+    async function finishNow() {
       stopListening();
       window.speechSynthesis && window.speechSynthesis.cancel();
-      const button = document.getElementById('finish');
-      busy(button, true, 'Scoring your answers…');
+      const button = document.getElementById('finish') || document.getElementById('next');
+      if (button) busy(button, true, 'Scoring your answers…');
       const payload = {};
       qs.forEach((q) => { payload[q.id] = answers[q.id] || ''; });
       try {
         const data = await api(`/api/applications/${app.id}/interview/complete`, { json: { answers: payload, integrity } });
         document.removeEventListener('visibilitychange', onVisibility);
+        cleanupMonitor();
         exitFocus();
         await refresh(app.id);
         if (data.application.stage.key === 'selected') { confetti(); toast(data.application.source === 'drive' ? 'Congratulations! You have been selected. HR will contact you with the next steps.' : 'Congratulations! You have been selected. Complete your onboarding form.', 'ok'); }
         else if (data.application.stage.key === 'interview_passed') { confetti(); toast('You cleared the interview. HR will share the next steps soon.', 'ok'); }
+        else if (data.application.stage.key === 'interview_review') toast('Thank you. Our hiring team is reviewing your answers and will email you the outcome.', 'ok');
         else toast('Your interview has been scored. We have emailed you the result.');
       } catch (error) {
-        finished = false; busy(button, false); toast(error.message, 'error');
+        finished = false; if (button) busy(button, false); toast(error.message, 'error');
       }
     }
 
@@ -595,6 +705,7 @@
       e.currentTarget.textContent = voiceOn ? 'Mute interviewer' : 'Unmute interviewer';
       setOrb('', 'Your turn');
     });
+    cameraBadge();
     draw();
   }
 

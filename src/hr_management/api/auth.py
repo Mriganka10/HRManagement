@@ -61,9 +61,37 @@ def login(request: Request, response: Response, payload: Annotated[dict, Body()]
     account = accounts.login(str(payload.get("user_id") or ""), str(payload.get("password") or ""))
     if request.cookies.get(i18n.LANG_COOKIE):  # a language picked on this device becomes the saved one
         i18n.remember(i18n.request_lang(request), account_id=account["id"])
-    auth.set_session_cookie(response, auth.staff_session(account))
+    auth.set_session_cookie(response, auth.staff_session(account), remember=payload.get("remember", True) is not False)
     return {"user_id": account["user_id"], "role": account["role"], "must_change_password": bool(account["must_change_password"]),
             "redirect": auth.home_for(account)}
+
+
+@router.post("/password-reset/request")
+def password_reset_request(request: Request, payload: Annotated[dict, Body()]) -> dict:
+    """ "Forgot password?": email a 6-digit code to the address HR has on file.
+
+    The answer is the same whether or not the user ID exists, so it cannot be used to find
+    real user IDs.
+    """
+    user_id = str(payload.get("user_id") or "").strip().upper()
+    if not user_id:
+        raise HTTPException(status_code=400, detail="Enter your user ID.")
+    enforce_limit("password_reset_ip", auth.client_ip(request))
+    enforce_limit("password_reset_user", user_id)
+    code = accounts.request_reset(user_id, lang=i18n.request_lang(request))
+    cfg = get_settings()
+    response = {"sent": True, "user_id": user_id, "ttl_minutes": cfg.otp_ttl_minutes}
+    if cfg.dev_return_otp and code:
+        response["dev_otp"] = code  # development only; always off when HRM_ENVIRONMENT=production
+    return response
+
+
+@router.post("/password-reset/confirm")
+def password_reset_confirm(request: Request, payload: Annotated[dict, Body()]) -> dict:
+    enforce_limit("password_reset_verify_ip", auth.client_ip(request))
+    account = accounts.complete_reset(str(payload.get("user_id") or ""), str(payload.get("code") or ""),
+                                      str(payload.get("new_password") or ""))
+    return {"ok": True, "user_id": account["user_id"]}
 
 
 @router.post("/change-password")
@@ -103,7 +131,9 @@ def me(session: dict | None = Depends(auth.optional_session)) -> dict:
     account = auth.session_account(session)
     if not account:
         raise HTTPException(status_code=401, detail="Please sign in.")
-    data = {"kind": "staff", "company": cfg.company_name, **accounts.public(account), "is_hr": auth.is_hr(account)}
+    data = {"kind": "staff", "company": cfg.company_name, **accounts.public(account), "is_hr": auth.is_hr(account),
+            "is_admin": auth.is_admin(account), "home": auth.home_for(account),
+            "support_email": cfg.support_email, "product": f"{cfg.company_name} {cfg.product_name}"}
     if account.get("employee_id"):
         emp = db.fetch_one("SELECT employee_code, designation, department FROM employees WHERE id = ?", (account["employee_id"],))
         data["employee"] = emp

@@ -25,6 +25,7 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_BOOTSTRAP_HR_EMAIL` | If no HR admin exists, one is created at start with this email |
 | `HRM_BOOTSTRAP_HR_NAME` | Display name for that account |
 | `HRM_BOOTSTRAP_HR_PASSWORD` | Optional fixed temporary password. Locally, if empty, a temporary password is printed. In production, if empty, nothing is created and you use `create-hr` instead |
+| `HRM_BOOTSTRAP_ADMIN_EMAIL`, `HRM_BOOTSTRAP_ADMIN_NAME`, `HRM_BOOTSTRAP_ADMIN_PASSWORD` | Same, for the first **Admin** (KZA… user ID: payroll, legal & compliance, accounts, logs). Or run `python -m hr_management create-admin --email … --name …` |
 
 ## Recruitment
 
@@ -33,6 +34,8 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_ATS_PASS_SCORE` | `75` | Resume score needed for the mock test (a score equal to the mark passes) |
 | `HRM_TEST_PASS_PERCENT` | `70` | Mock test percentage needed for the interview |
 | `HRM_INTERVIEW_PASS_SCORE` | `75` | Interview score needed for selection |
+
+These three are the defaults. An HR administrator can replace them for one opening or for all openings from **HR → Calibration**, based on past applicants; the calibrated value wins.
 | `HRM_AUTO_SELECT` | `true` | `true`: a passed interview means the candidate is selected and the onboarding email goes out at once. `false`: HR decides on the hiring board |
 | `HRM_TEST_LENGTH` | `standard` | `quick` = 10, `standard` = 20, `full` = 30 questions |
 | `HRM_TEST_DIFFICULTY` | `mixed` | `mixed`, `easy`, `medium` or `hard` |
@@ -40,6 +43,26 @@ All settings are environment variables prefixed `HRM_`.
 | `HRM_INTERVIEW_MODE` | `standard` | `quick` = 5, `standard` = 8, `deep` = 10 questions |
 | `HRM_MAX_UPLOAD_MB` | `5` | Maximum size for resumes and receipts |
 | `HRM_CANDIDATE_LINK_DAYS` | `14` | How long the one-click links in emails to resume-drive candidates stay valid |
+
+## Screening quality
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HRM_ATS_SCORING` | `employer` | `employer`: the resume score weighs skills (40) and experience (45) and gives formatting little weight (structure 10, writing 5). `ats`: the job-seeker ATS score (20/30/35/15) |
+| `HRM_OCR` | `auto` | Reading scanned PDFs and photos: `auto` (Tesseract if installed, it is in the Docker image), `tesseract`, `textract` (Amazon Textract, needs `textract:DetectDocumentText`, charged per page) or `off` |
+| `HRM_OCR_MAX_PAGES` | `4` | Pages of a scanned resume that are read |
+| `HRM_OCR_LANG` | `eng` | Tesseract language pack(s), e.g. `eng+hin` if that pack is installed |
+| `HRM_INTERVIEW_REVIEW` | `flagged` | `flagged`: an interview below the pass mark or with a flag goes to HR review and is never rejected automatically. `off`: a low score rejects automatically (old behaviour) |
+| `HRM_INTERVIEW_REQUIRE_AI` | `true` in production, else `false` | `true`: an interview scored without the AI judge (no key, or the call failed) always goes to HR review |
+| `HRM_INTERVIEW_LLM_MAX_TOKENS` | `3500` | Output budget for the AI judge's single call per interview |
+| `HRM_PROCTORING` | `camera` | `camera`: the mock test and interview need the camera and microphone check and on-device monitoring. `off`: no camera |
+| `HRM_PROCTOR_TERMINATE_AFTER` | `3` | Monitoring warnings that end an assessment (it is then graded on saved answers and flagged) |
+| `HRM_PROCTOR_ASSET_DIR` | `<data dir>/proctor` | Where the self-hosted camera-monitoring files are (the Docker image sets `/opt/hrm/proctor`). If empty, the browser loads them from the public CDN |
+| `HRM_CODE_RUNNER` | `local` | Where interview code runs: `local` (sandboxed child process on this server), `service` (the code-runner sidecar at `HRM_CODE_RUNNER_URL`, used on AWS) or `off` (not executed; reviewed by the AI judge and HR) |
+| `HRM_CODE_RUNNER_URL` | – | Address of the code-runner service, e.g. `http://127.0.0.1:8090` |
+| `HRM_CODE_RUNNER_TOKEN` | – | Shared secret between the portal and the code runner (same value on both). **Secret** |
+| `HRM_CODE_RUNNER_PARALLEL` | `4` | Programs the code runner runs at the same time |
+| `HRM_NODE_BINARY` | `node` | Node.js used to run JavaScript answers (Node 20+). Without Node, JavaScript answers are reviewed, not run |
 
 ## Resume drive (Microsoft SharePoint / OneDrive)
 
@@ -104,13 +127,16 @@ All empty = SharePoint off; HR uploads resumes in the portal instead. Filled = H
 |---|---|
 | `HRM_EMAIL_BACKEND` | `console` (default), `smtp` or `ses` |
 | `HRM_EMAIL_FROM` | Sender, e.g. `Kairoz HR <hr@kairoz.com>`. Must be verified in SES |
+| `HRM_SUPPORT_EMAIL` | Shown as "Need help?" on the sign-in pages and as Help & support / Contact HR in the portals. Default `info@kairozcorporation.com` |
+| `HRM_PRODUCT_NAME` | Name of the tool shown next to the logo and in browser tab titles (`<company> <name>`). Default `Workspace` → "Kairoz Workspace" |
+| `HRM_EMAIL_REPLY_TO` | Optional Reply-To address (e.g. `hr@kairoz.com`) |
 | `HRM_SMTP_HOST`, `HRM_SMTP_PORT`, `HRM_SMTP_USERNAME`, `HRM_SMTP_PASSWORD`, `HRM_SMTP_USE_TLS` | SMTP settings |
 
 ## Optional LLM layer
 
 | Variable | Purpose |
 |---|---|
-| `HRM_LLM_API_KEY` | OpenAI Responses-API-compatible key. Enables the AI review in ATS and interview scoring, generated test questions, and LLM planning in the assistant. **Secret** |
+| `HRM_LLM_API_KEY` | OpenAI Responses-API-compatible key. Enables the **AI interview judge** (the main judge of interview answers), the AI review in resume scoring, generated test questions, and LLM planning in the assistant. **Secret**. Strongly recommended for hiring: without it every interview is scored by key-point rules only and, in production, goes to HR review |
 | `HRM_LLM_MODEL`, `HRM_LLM_ENDPOINT` | Model (default `gpt-4o-mini`) and a custom endpoint |
 | `HRM_LLM_DAILY_BUDGET_USD`, `HRM_LLM_USER_DAILY_BUDGET_USD` | Spend caps. Above them the app quietly falls back to its rules |
 | `HRM_INTERVIEW_LLM_API_KEY`, `HRM_MOCK_TEST_LLM_API_KEY`, `HRM_ASSISTANT_LLM_API_KEY` | Keys for a single feature. Each falls back to the shared key |
@@ -126,4 +152,29 @@ Set `HRM_RATE_LIMITS=off` to disable them all. Each limit is written `count/wind
 | `HRM_LIMIT_OTP_REQUEST_IP` | `20/900` |
 | `HRM_LIMIT_OTP_VERIFY_IP` | `30/900` |
 | `HRM_LIMIT_STAFF_LOGIN_IP` | `30/900` |
+| `HRM_LIMIT_PASSWORD_RESET_IP` | `10/900` ("Forgot password?" codes per IP) |
+| `HRM_LIMIT_PASSWORD_RESET_USER` | `3/900` (codes per user ID) |
+| `HRM_LIMIT_PASSWORD_RESET_VERIFY_IP` | `30/900` (code attempts per IP) |
 | `HRM_LIMIT_ASSISTANT` | `120/3600` |
+| `HRM_LIMIT_CODE_RUN` | `40/3600` (per application: "Run sample tests") |
+| `HRM_LIMIT_PROCTOR_EVENT` | `300/3600` (per application: camera-monitoring events) |
+
+
+## When emails to company addresses do not arrive
+
+The app sends to every address the same way; it does not treat `@gmail.com` differently from
+`@yourcompany.com`. Every email carries `Date` and `Message-ID` headers, and every attempt is on
+**Admin → Email log**. If the log says **sent** but the person got nothing, the receiving side
+dropped or quarantined it:
+
+* **Amazon SES in sandbox mode** delivers only to verified addresses. The log shows
+  "Email address is not verified". Request production access in the SES console.
+* **Company mail (Microsoft 365, Google Workspace)** quarantines mail that fails SPF, DKIM or
+  DMARC. Send from a domain you control (`HRM_EMAIL_FROM=hr@kairoz.com`), add the SPF and DKIM
+  records your mail provider gives you, and ask IT to check the quarantine.
+* **Gmail SMTP with a different From address**: Gmail rewrites or flags it. Use an address of
+  the Gmail account, or a proper SMTP service for the company domain.
+
+Use **Admin → Email log → Send test email** to check one address and see the exact error.
+When an employee's credentials email fails, HR sees the reason straight away and can press
+**Resend credentials** on the employee page after fixing it.

@@ -2,7 +2,8 @@
 
 Candidates   -> email + one-time code (no account needed to apply)
 Employees    -> user ID (e.g. KZE1001) + password
-HR / Admin   -> user ID (e.g. KZH1001) + password
+HR           -> user ID (e.g. KZH1001) + password
+Admin        -> user ID (e.g. KZA1001) + password (payroll, legal & compliance, accounts, logs)
 
 Sessions are a signed, HTTP-only cookie: ``base64(payload).hmac``. Staff sessions carry the
 account's ``session_version``; bumping it (password change/reset, deactivation) signs the
@@ -29,7 +30,8 @@ from .settings import get_settings
 SESSION_COOKIE = "hrm_session"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 HR_ROLES = {"hr_admin", "hr"}
-STAFF_ROLES = HR_ROLES | {"employee"}
+ADMIN_ROLE = "admin"
+STAFF_ROLES = HR_ROLES | {"employee", ADMIN_ROLE}
 
 
 def valid_email(email: str) -> bool:
@@ -135,9 +137,11 @@ def read_session(cookie: str | None) -> dict[str, Any] | None:
     return payload
 
 
-def set_session_cookie(response: Response, payload: dict[str, Any]) -> None:
+def set_session_cookie(response: Response, payload: dict[str, Any], *, remember: bool = True) -> None:
+    """``remember=False`` ("Remember me" unticked) makes a browser-session cookie that is
+    dropped when the browser closes. The session still expires after session_max_age_seconds."""
     cfg = get_settings()
-    response.set_cookie(SESSION_COOKIE, make_session(payload), max_age=cfg.session_max_age_seconds,
+    response.set_cookie(SESSION_COOKIE, make_session(payload), max_age=cfg.session_max_age_seconds if remember else None,
                         httponly=True, samesite="lax", secure=cfg.cookie_secure, path="/")
 
 
@@ -233,9 +237,15 @@ def is_hr(account: dict | None) -> bool:
     return bool(account) and account["role"] in HR_ROLES
 
 
+def is_admin(account: dict | None) -> bool:
+    return bool(account) and account["role"] == ADMIN_ROLE
+
+
 def home_for(account: dict) -> str:
     if account["must_change_password"]:
         return "/password"
+    if is_admin(account):
+        return "/admin"
     return "/hr" if is_hr(account) else "/me"
 
 
@@ -281,6 +291,20 @@ def require_hr_admin(hrm_session: str | None = Cookie(default=None)) -> dict:
     account = _staff(hrm_session)
     if account["role"] != "hr_admin":
         raise HTTPException(status_code=403, detail="HR administrator access only.")
+    return account
+
+
+def require_admin(hrm_session: str | None = Cookie(default=None)) -> dict:
+    account = _staff(hrm_session)
+    if not is_admin(account):
+        raise HTTPException(status_code=403, detail="Administrator access only.")
+    return account
+
+
+def require_hr_or_admin(hrm_session: str | None = Cookie(default=None)) -> dict:
+    account = _staff(hrm_session)
+    if not (is_hr(account) or is_admin(account)):
+        raise HTTPException(status_code=403, detail="HR or administrator access only.")
     return account
 
 

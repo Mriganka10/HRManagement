@@ -35,6 +35,9 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HRM_SECRET_KEY", "test-secret")
     monkeypatch.setenv("HRM_AUTO_SELECT", "true")
     monkeypatch.setenv("HRM_BOOTSTRAP_HR_EMAIL", "")
+    # Camera monitoring needs a browser; tests that exercise it turn it on themselves.
+    monkeypatch.setenv("HRM_PROCTORING", "off")
+    monkeypatch.setenv("HRM_CODE_RUNNER", "local")
     for name in ("HRM_LLM_API_KEY", "HRM_INTERVIEW_LLM_API_KEY", "HRM_MOCK_TEST_LLM_API_KEY", "HRM_ASSISTANT_LLM_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     from hr_management import settings
@@ -67,6 +70,18 @@ def hr_client(app):
     from hr_management.services.accounts import create_account
 
     account, _ = create_account(email="hr@kairoz.test", full_name="Hema HR", role="hr_admin", password=HR_PASSWORD)
+    db.update("accounts", account["id"], {"must_change_password": 0})
+    client = TestClient(app)
+    assert client.post("/api/auth/login", json={"user_id": account["user_id"], "password": HR_PASSWORD}).status_code == 200
+    return client
+
+
+@pytest.fixture
+def admin_client(app):
+    from hr_management import db
+    from hr_management.services.accounts import create_account
+
+    account, _ = create_account(email="admin@kairoz.test", full_name="Arun Admin", role="admin", password=HR_PASSWORD)
     db.update("accounts", account["id"], {"must_change_password": 0})
     client = TestClient(app)
     assert client.post("/api/auth/login", json={"user_id": account["user_id"], "password": HR_PASSWORD}).status_code == 200

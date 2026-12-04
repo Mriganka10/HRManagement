@@ -5,14 +5,15 @@ import logging
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, db
 from .api import auth as auth_api
 from .api import candidate as candidate_api
 from .api import employee as employee_api
+from .api import admin as admin_api
 from .api import hr_operations, hr_people, hr_recruitment
 from .api import onboarding as onboarding_api
 from .api import pages as pages_api
@@ -53,6 +54,10 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Permissions-Policy", "camera=(self), geolocation=(self), payment=(), microphone=(self), publickey-credentials-get=(self)")
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path.startswith("/static/"):
+            # Versioned links (?v=…) change whenever the file changes, so they can be kept;
+            # anything else is re-checked with the server (a cheap 304 when unchanged).
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable" if request.query_params.get("v") else "no-cache")
         if get_settings().cookie_secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response
@@ -71,8 +76,19 @@ def create_app() -> FastAPI:
         db.fetch_one("SELECT 1 AS ok")  # the load balancer only routes to tasks that can reach the database
         return {"status": "ok", "version": __version__}
 
+    @app.get("/proctor-assets/{name:path}", include_in_schema=False)
+    def proctor_asset(name: str) -> FileResponse:
+        """Self-hosted MediaPipe files for camera monitoring (see services/proctor_assets.py)."""
+        from .services import proctor_assets
+
+        path = proctor_assets.path_for(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Not found.")
+        return FileResponse(path, media_type=proctor_assets.CONTENT_TYPES.get(path.suffix, "application/octet-stream"),
+                            headers={"Cache-Control": "public, max-age=604800, immutable"})
+
     for router in (pages_api.router, auth_api.router, candidate_api.router, employee_api.router,
-                   hr_recruitment.router, hr_people.router, hr_operations.router, onboarding_api.hr, onboarding_api.portal):
+                   hr_recruitment.router, hr_people.router, hr_operations.router, admin_api.router, onboarding_api.hr, onboarding_api.portal):
         app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

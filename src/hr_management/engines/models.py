@@ -25,6 +25,7 @@ class Resume:
     inferred_skills: tuple[str, ...]
     inferred_roles: tuple[str, ...]
     sections: dict[str, str] = field(default_factory=dict)
+    extraction: str = "text"  # how the text was read: text | columns | ocr
 
 
 @dataclass(frozen=True)

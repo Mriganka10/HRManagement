@@ -15,14 +15,15 @@
 (function () {
   'use strict';
   const root = document.documentElement;
-  const LANGS = ['en', 'ar'];
-  const NAMES = { en: 'English', ar: 'العربية' };
-  // Arabic month and day names with Latin digits (matches numbers typed in forms and IDs).
-  const LOCALES = { en: 'en-IN', ar: 'ar-u-nu-latn' };
+  const LANGS = ['en', 'hi', 'ar'];
+  const NAMES = { en: 'English', hi: 'हिन्दी', ar: 'العربية' };
+  // Local month and day names with Latin digits (matches numbers typed in forms and IDs).
+  const LOCALES = { en: 'en-IN', hi: 'hi-IN-u-nu-latn', ar: 'ar-u-nu-latn' };
   const lang = LANGS.includes(root.lang) ? root.lang : 'en';
 
   function setLanguage(next) {
-    if (!LANGS.includes(next) || next === lang) return;
+    // The server decides which languages exist, so an option from the page is always sent.
+    if (!next || next === lang) return;
     document.cookie = `hrm_lang=${next}; path=/; max-age=31536000; samesite=lax`;
     // Save it on the signed-in person too (emails, other devices). Best effort.
     fetch('/api/auth/language', {

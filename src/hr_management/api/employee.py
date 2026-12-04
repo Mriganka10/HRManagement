@@ -1,5 +1,6 @@
 """Employee portal API (/api/me): home, profile, leave, team approvals (managers), attendance,
-payslips, HR requests, documents, policies, growth, notifications and the AI assistant."""
+payslips, helpdesk requests, documents, policies (with acknowledgement), announcements, org view,
+growth, notifications and the AI assistant."""
 from __future__ import annotations
 
 from typing import Annotated
@@ -9,8 +10,9 @@ from fastapi.responses import HTMLResponse, Response
 
 from .. import auth, db, i18n, storage
 from ..engines.guardrails import enforce as enforce_limit
+from ..services import timesheets
 from ..services import (
-    ServiceError, assistant, attendance, biometric, checkin, documents, face, leave, payroll, people, performance, policies,
+    ServiceError, announcements, assistant, attendance, biometric, checkin, documents, face, leave, payroll, people, performance, policies,
     service_desk, talent,
 )
 
@@ -30,6 +32,7 @@ def me(account: dict = Depends(auth.require_employee)) -> dict:
 def home(employee: dict = Depends(me)) -> dict:
     today = attendance.now_local().date()
     pending_team = leave.list_requests(approver_employee_id=employee["id"], status="pending")
+    pending_sheets = timesheets.queue(approver_employee_id=employee["id"])
     return {
         "profile": people.view(people.get(employee["id"])),
         "today": attendance.today_record(employee["id"]),
@@ -38,10 +41,16 @@ def home(employee: dict = Depends(me)) -> dict:
         "my_pending_leave": leave.list_requests(employee_id=employee["id"], status="pending"),
         "open_requests": service_desk.list_for(employee_id=employee["id"], status="active")[:5],
         "team_pending": len(pending_team),
+        "team_timesheets": len(pending_sheets),
+        "timesheet": timesheets.week_summary(employee["id"]),
+        "recent_requests": service_desk.list_for(employee_id=employee["id"])[:5],
         "latest_payslip": db.fetch_one("SELECT id, period, net_pay FROM payslips WHERE employee_id = ? ORDER BY period DESC LIMIT 1", (employee["id"],)),
         "holidays": db.fetch_all("SELECT * FROM holidays WHERE holiday_date >= ? ORDER BY holiday_date LIMIT 4", (today.isoformat(),)),
         "month": attendance.month_view(employee, today.year, today.month)["summary"],
         "notifications": db.fetch_all("SELECT * FROM notifications WHERE account_id = ? ORDER BY id DESC LIMIT 8", (employee["_account"]["id"],)),
+        "announcements": announcements.active(5),
+        "completion": people.completion(employee),
+        "policies_to_acknowledge": [{"id": p["id"], "title": p["title"]} for p in policies.with_ack_status(employee["id"]) if not p["acknowledged"]],
     }
 
 
@@ -96,7 +105,26 @@ def team(employee: dict = Depends(me)) -> dict:
         r["reviews"] = performance.reviews_for(r["id"])[:3]
     return {"reports": reports, "pending": leave.list_requests(approver_employee_id=employee["id"], status="pending"),
             "history": leave.list_requests(approver_employee_id=employee["id"], limit=30),
-            "due_reviews": [d for d in performance.due_reviews() if d["manager_id"] == employee["id"]]}
+            "due_reviews": [d for d in performance.due_reviews() if d["manager_id"] == employee["id"]],
+            "timesheets": timesheets.queue(approver_employee_id=employee["id"])}
+
+
+@router.post("/team/timesheets/{sheet_id}/decision")
+def team_timesheet_decide(sheet_id: int, payload: Annotated[dict, Body()], employee: dict = Depends(me)) -> dict:
+    return {"timesheet": timesheets.decide(sheet_id, bool(payload.get("approve")), str(payload.get("comment") or ""),
+                                           actor=employee["_account"], as_manager_of=employee["id"])}
+
+
+# ---- timesheet ---------------------------------------------------------------------------
+
+@router.get("/timesheets")
+def my_timesheet(week: str = "", employee: dict = Depends(me)) -> dict:
+    return timesheets.get(employee, week or None) | {"history": timesheets.history(employee["id"])}
+
+
+@router.put("/timesheets/{week}")
+def save_timesheet(week: str, payload: Annotated[dict, Body()], employee: dict = Depends(me)) -> dict:
+    return {"timesheet": timesheets.save(employee, week, payload.get("entries"), submit=bool(payload.get("submit")))}
 
 
 @router.post("/team/leave/{request_id}/decision")
@@ -301,9 +329,24 @@ def read_document(doc_id: int, employee: dict = Depends(me)) -> Response:
     return Response(data, media_type=doc["content_type"] if "charset" in doc["content_type"] else f"{doc['content_type']}; charset=utf-8")
 
 
+@router.get("/org")
+def org(employee: dict = Depends(me)) -> dict:
+    return {"people": people.org_chart(), "me": employee["id"]}
+
+
+@router.get("/announcements")
+def my_announcements(employee: dict = Depends(me)) -> dict:
+    return {"announcements": announcements.active(30)}
+
+
+@router.post("/policies/{policy_id}/acknowledge")
+def acknowledge_policy(policy_id: int, employee: dict = Depends(me)) -> dict:
+    return policies.acknowledge(policy_id, employee["id"])
+
+
 @router.get("/policies")
 def policy_list(employee: dict = Depends(me)) -> dict:
-    return {"policies": policies.all_policies()}
+    return {"policies": policies.with_ack_status(employee["id"])}
 
 
 @router.get("/growth")

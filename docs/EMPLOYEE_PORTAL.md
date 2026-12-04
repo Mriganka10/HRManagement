@@ -1,11 +1,22 @@
 # Employee portal (`/me`)
 
-Employees sign in with their **user ID (`KZE####`) and password**. HR staff who also have an employee record see a link to their own employee portal.
+Employees sign in with their **user ID (`KZE####`) and password** at `/login?as=employee`. **Remember me** keeps them signed in after the browser closes (up to the session lifetime); untick it on shared computers.
+
+The frame is the same in all three portals: a dark sidebar with the user's name and role, menus that open into sub-items (e.g. **Time → Attendance, Timesheet**), Help & support and Sign out at the bottom; a top bar with search (pages, and in HR also employees by name or ID; press `/`), today's date, language, notifications with an unread count, and a user menu (My profile, Change password, Notifications, Help & support, Sign out). HR staff who also have an employee record see a link to their own employee portal.
+
+* **Show / hide password**: the eye button on every password field shows what was typed (useful for the temporary password from HR's email).
+* **Forgot password?**: under the sign-in button. Enter the user ID, get a 6-digit code by email, and choose a new password; no HR ticket needed. HR can still reset an employee's password (or **Resend credentials**) from the employee's page.
+* On a phone the teal panel is a short strip with the logo and heading, so the form is on the first screen. Missing fields are shown in red under the field itself.
 
 | Section | What employees can do |
 |---|---|
-| **Home** | Check in with the **camera (face)** or **fingerprint** – the location is taken once, at that moment, or typed when the device cannot give it (see [CHECK_IN.md](CHECK_IN.md)) – and check out, with a live clock; see leave balances, this month's attendance, requests waiting on others, latest payslip, holidays, probation end date, and team approvals (managers) |
-| **HR assistant** | Ask in plain language; the assistant acts on their behalf after they confirm (below) |
+| **Dashboard** | Welcome banner with the live clock and Check in / Check out (camera or fingerprint, see [CHECK_IN.md](CHECK_IN.md)); quick tiles (Apply leave, Fill timesheet, Raise a request, View payslip); cards: attendance overview (donut of present days this month), leave balance, recent announcements, your requests, this week's timesheet (hours per day), quick links, a to-do list (team approvals, timesheet, policies to acknowledge, profile completion) and what is coming up (payslip, holidays, probation end). Type a question in the search box and pick **Ask Kairoz** to send it to the assistant |
+| **Timesheet** (Time → Timesheet) | One sheet per week: rows of project and task with hours for each day, totals per day and week, and the attendance hours (check-in to check-out) for the same days as a reference. **Save draft** or **Submit for approval**; it goes to the reporting manager (HR when there is none). A sheet that is sent back shows the reason and can be edited and submitted again. Past weeks are listed under **Recent weeks** |
+| **Ask Kairoz** | The HR assistant: ask in plain language; it acts on their behalf after they confirm (below) |
+| **Helpdesk** | Raise a ticket to the **HR, IT, Finance & Payroll or Admin** desk (desk and topic in one list), claims, document requests, attendance corrections and resignation; follow Open / In progress / Resolved |
+| **Policies** | Read each policy and press **I have read this**; edited policies ask again |
+| **Announcements** | Everything HR has posted |
+| **Org view** | The reporting tree of the company, with the employee highlighted |
 | **Leave** | Balances per type; apply with a **live eligibility check** (working days, notice, maximum days, probation, overlap, balance); history; cancel future leave |
 | **Attendance** | Monthly calendar (present, late, half day, **Planned Leave**, **Unplanned Leave**, **LWP**, holiday) with check-in and check-out times; request a correction. A working day with no check-in and no approved leave becomes Unplanned Leave, deducted from Casual Leave, then Earned Leave; when both are empty it is LWP and cut from salary. A correction or leave approved for that day gives it back |
 | **Payslips** | Salary structure, monthly payslips with each deduction explained in plain language, printable payslip (Save as PDF) |

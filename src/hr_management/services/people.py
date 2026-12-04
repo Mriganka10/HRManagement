@@ -166,25 +166,26 @@ def create_manual(data: dict, *, actor: dict) -> tuple[dict, str]:
     db.update("employees", employee_id, {"account_id": account["id"]})
     if float(data.get("annual_ctc") or 0) > 0:
         payroll.save_structure(employee_id, float(data["annual_ctc"]), effective_from=joining, actor=actor["user_id"])
-    notifications.send_template("welcome_credentials", email, name=name.split(" ")[0], employee_code=code,
-                                user_id=account["user_id"], password=password)
-    db.audit(actor["user_id"], "employee_created_manually", "employee", employee_id, {"code": code})
-    return get(employee_id), password
+    delivery = notifications.deliver_template("welcome_credentials", email, name=name.split(" ")[0], employee_code=code,
+                                              user_id=account["user_id"], password=password)
+    db.audit(actor["user_id"], "employee_created_manually", "employee", employee_id, {"code": code, "email_sent": delivery["sent"]})
+    return get(employee_id) | {"_email": delivery}, password
 
 
 def create_hr_user(data: dict, *, actor: dict) -> tuple[dict, str]:
-    role = data.get("role") if data.get("role") in {"hr", "hr_admin"} else "hr"
-    if role == "hr_admin" and actor["role"] != "hr_admin":
-        raise ServiceError("Only an HR administrator can create another administrator.", 403)
+    """HR and admin accounts (created from the Admin portal)."""
+    role = data.get("role") if data.get("role") in {"hr", "hr_admin", "admin"} else "hr"
+    if actor["role"] != "admin":
+        raise ServiceError("Staff accounts are created by an administrator.", 403)
     email = db.normalize_email(data.get("email", ""))
     name = (data.get("full_name") or "").strip()
     if not email or "@" not in email or len(name) < 2:
         raise ServiceError("Full name and a valid email are required.")
     employee = db.fetch_one("SELECT id FROM employees WHERE email = ?", (email,))
     account, password = create_account(email=email, full_name=name, role=role, employee_id=employee["id"] if employee else None)
-    notifications.send_template("staff_credentials", email, name=name.split(" ")[0], user_id=account["user_id"], password=password)
-    db.audit(actor["user_id"], "hr_user_created", "account", account["id"], {"role": role})
-    return account, password
+    delivery = notifications.deliver_template("staff_credentials", email, name=name.split(" ")[0], user_id=account["user_id"], password=password)
+    db.audit(actor["user_id"], "hr_user_created", "account", account["id"], {"role": role, "email_sent": delivery["sent"]})
+    return account | {"_email": delivery}, password
 
 
 def upcoming_events(days: int = 30) -> dict:
@@ -210,3 +211,38 @@ def upcoming_events(days: int = 30) -> dict:
             probation.append({"employee": e["full_name"], "code": e["employee_code"], "date": e["probation_end"], "id": e["id"]})
     key = lambda item: item["date"]  # noqa: E731
     return {"birthdays": sorted(birthdays, key=key), "anniversaries": sorted(anniversaries, key=key), "probation_ends": sorted(probation, key=key)}
+
+
+# ---- profile completion & org view -----------------------------------------------------------
+# Fields an employee can fill in themselves count towards completion; the rest come from HR
+# or onboarding. Each missing item says where it is fixed.
+
+PROFILE_CHECKS = (
+    ("phone", "Phone number", "self"),
+    ("address", "Address", "self"),
+    ("emergency_contact_name", "Emergency contact name", "self"),
+    ("emergency_contact_phone", "Emergency contact phone", "self"),
+    ("blood_group", "Blood group", "self"),
+    ("skills", "Skills", "self"),
+    ("date_of_birth", "Date of birth", "hr"),
+    ("pan_number", "PAN", "hr"),
+    ("bank_account_number", "Bank account", "hr"),
+    ("bank_ifsc", "Bank IFSC", "hr"),
+)
+
+
+def completion(employee: dict) -> dict:
+    missing = []
+    for key, label, owner in PROFILE_CHECKS:
+        value = employee.get(key)
+        if not value or (isinstance(value, list) and not value):
+            missing.append({"field": key, "label": label, "owner": owner})
+    total = len(PROFILE_CHECKS)
+    return {"percent": round(100 * (total - len(missing)) / total), "missing": missing}
+
+
+def org_chart() -> list[dict]:
+    """Everyone (not exited) with their manager, for the org view."""
+    return db.fetch_all(
+        """SELECT e.id, e.employee_code, e.full_name, e.designation, e.department, e.manager_id, e.work_location, e.email
+           FROM employees e WHERE e.status != 'exited' ORDER BY e.department, e.full_name""")

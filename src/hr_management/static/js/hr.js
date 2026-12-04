@@ -1,5 +1,6 @@
-/* HR portal: overview, recruitment (pipeline, openings, benchmark, onboarding), people, leave, attendance,
-   payroll, service desk, policies, talent, performance & recruitment intelligence, access, email & audit logs. */
+/* HR portal: home and approvals, hiring (pipeline, openings, onboarding, benchmarking, calibration),
+   people (employees, org view, leave, attendance, performance, talent), and workplace (helpdesk,
+   announcements, policies). Payroll, legal & compliance, staff accounts and logs are in the Admin portal. */
 (function () {
   'use strict';
   const H = window.HRM;
@@ -10,7 +11,7 @@
     { title: 'Resume screen', stages: ['screening', 'ats_rejected'] },
     { title: 'Mock test', stages: ['test_pending', 'test_in_progress', 'test_rejected'] },
     { title: 'Interview', stages: ['interview_pending', 'interview_in_progress', 'interview_rejected'] },
-    { title: 'Decision', stages: ['interview_passed', 'not_selected'] },
+    { title: 'Decision', stages: ['interview_review', 'interview_passed', 'not_selected'] },
     { title: 'Selected & hired', stages: ['selected', 'hired'] },
   ];
 
@@ -19,32 +20,42 @@
     let dash = null;
     try { dash = await api('/api/hr/dashboard'); } catch (_) { /* counts optional */ }
     const p = (dash && dash.pending) || {};
+    const approvals = (p.leave_hr || 0) + (p.face_approvals || 0) + (p.requests || 0) + (p.timesheets || 0);
     const nav = [
-      { group: 'Overview', items: [{ path: '/', label: 'Dashboard', icon: 'home' }] },
-      { group: 'Recruitment', items: [
-        { path: '/recruitment', label: 'Hiring pipeline', icon: 'funnel', count: p.awaiting_decision },
-        { path: '/openings', label: 'Job openings', icon: 'briefcase' }, { path: '/benchmark', label: 'Benchmarking', icon: 'chart' },
-        { path: '/onboarding', label: 'Onboarding', icon: 'onboard', count: p.onboarding }] },
-      { group: 'People', items: [
-        { path: '/employees', label: 'Employees', icon: 'users' }, { path: '/leave', label: 'Leave', icon: 'calendar', count: p.leave_hr },
-        { path: '/attendance', label: 'Attendance', icon: 'clock', count: p.face_approvals }, { path: '/payroll', label: 'Payroll', icon: 'wallet' },
-        { path: '/requests', label: 'Service desk', icon: 'inbox', count: p.requests }, { path: '/policies', label: 'Policies', icon: 'book' }] },
-      { group: 'Intelligence', items: [
-        { path: '/talent', label: 'Talent & skills', icon: 'spark' }, { path: '/performance', label: 'Performance', icon: 'star', count: p.reviews_due }] },
-      { group: 'Admin', items: [
-        { path: '/access', label: 'Access & accounts', icon: 'shield' }, { path: '/emails', label: 'Email log', icon: 'mail' }, { path: '/audit', label: 'Audit log', icon: 'audit' }] },
+      { path: '/', label: 'Dashboard', icon: 'home' },
+      { path: '/approvals', label: 'Approvals', icon: 'audit', count: approvals },
+      { label: 'Hiring', icon: 'funnel', children: [
+        { path: '/recruitment', label: 'Pipeline', count: p.awaiting_decision }, { path: '/openings', label: 'Job openings' },
+        { path: '/onboarding', label: 'Onboarding', count: p.onboarding }, { path: '/benchmark', label: 'Benchmarking' }, { path: '/calibration', label: 'Calibration' }] },
+      { label: 'People', icon: 'users', children: [
+        { path: '/employees', label: 'Employees' }, { path: '/org', label: 'Org view' },
+        { path: '/performance', label: 'Performance', count: p.reviews_due }, { path: '/talent', label: 'Talent & skills' }] },
+      { label: 'Time & leave', icon: 'clock', children: [
+        { path: '/leave', label: 'Leave', count: p.leave_hr }, { path: '/attendance', label: 'Attendance', count: p.face_approvals },
+        { path: '/timesheets', label: 'Timesheets', count: p.timesheets }] },
+      { label: 'Workplace', icon: 'inbox', children: [
+        { path: '/requests', label: 'Helpdesk', count: p.requests }, { path: '/announcements', label: 'Announcements' }, { path: '/policies', label: 'Policies' }] },
     ];
-    if (me.employee_id) nav[0].items.push({ path: '/my-portal', label: 'My employee portal', icon: 'user' });
-    content = H.shell({ nav, me, subtitle: `${me.user_id} – ${me.role === 'hr_admin' ? 'HR administrator' : 'HR'}`, onNotifications: showNotifications });
+    if (me.employee_id) nav.push({ path: '/my-portal', label: 'My employee portal', icon: 'user' });
+    // Search also finds employees by name or ID.
+    const findPeople = async (q) => {
+      if (q.length < 2) return [];
+      const r = await api(`/api/hr/employees?q=${encodeURIComponent(q)}`);
+      return (r.employees || []).slice(0, 5).map((e) => ({ label: e.full_name, sub: `${e.employee_code} · ${e.designation || ''}`, icon: 'user', href: `#/employees/${e.id}` }));
+    };
+    content = H.shell({ nav, me, subtitle: me.role === 'hr_admin' ? 'HR administrator' : 'HR', onNotifications: showNotifications, search: findPeople,
+      profileHref: me.employee_id ? '/me#/profile' : '' });
     refreshBell();
     H.router([
-      { path: '/', view: dashboard }, { path: '/recruitment', view: recruitment }, { path: '/recruitment/drive', view: resumeDrive },
+      { path: '/', view: dashboard }, { path: '/approvals', view: approvalsPage }, { path: '/timesheets', view: timesheetsPage }, { path: '/org', view: orgView }, { path: '/announcements', view: announcementsPage },
+      { path: '/recruitment', view: recruitment }, { path: '/recruitment/drive', view: resumeDrive },
       { path: '/recruitment/drive/:role', view: resumeDrive }, { path: '/recruitment/:id', view: recruitment },
       { path: '/openings', view: openings }, { path: '/benchmark', view: benchmark }, { path: '/onboarding', view: onboarding },
+      { path: '/calibration', view: calibrationPage },
       { path: '/employees', view: employees }, { path: '/employees/:id', view: employee }, { path: '/leave', view: leave },
-      { path: '/attendance', view: attendance }, { path: '/payroll', view: payroll }, { path: '/requests', view: requests },
+      { path: '/attendance', view: attendance }, { path: '/requests', view: requests },
       { path: '/requests/:id', view: requestDetail }, { path: '/policies', view: policies }, { path: '/talent', view: talent },
-      { path: '/performance', view: performance }, { path: '/access', view: access }, { path: '/emails', view: emails }, { path: '/audit', view: audit },
+      { path: '/performance', view: performance },
       { path: '/my-portal', view: () => { window.location.href = '/me'; } },
     ], '#/');
   }
@@ -52,9 +63,7 @@
   async function refreshBell() {
     try {
       const n = await api('/api/hr/notifications');
-      const bell = document.getElementById('bell');
-      bell.querySelector('.dot')?.remove();
-      if (n.unread) bell.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
+      H.setBadge(n.unread);
     } catch (_) { /* ignore */ }
   }
 
@@ -79,14 +88,28 @@
     const at = d.attendance_today;
     const maxFunnel = Math.max(1, ...d.funnel.map((f) => f.count));
     const ev = d.events;
+    const checkedIn = (at.present || 0) + (at.late || 0);
+    const quick = [
+      { label: 'Add employee', sub: 'People', icon: 'users', run: () => { window.location.hash = '#/employees'; setTimeout(() => document.getElementById('add-emp')?.click(), 400); } },
+      { label: 'Post announcement', sub: 'Workplace', icon: 'megaphone', run: () => announcementDialog(() => { window.location.hash = '#/announcements'; }) },
+      { label: 'Review approvals', sub: 'Approvals', icon: 'audit', href: '#/approvals' },
+      { label: 'Open pipeline', sub: 'Hiring', icon: 'funnel', href: '#/recruitment' },
+    ];
+    const waiting = (d.pending.leave_hr || 0) + (d.pending.requests || 0) + (d.pending.timesheets || 0) + (d.pending.face_approvals || 0);
     view('Dashboard', '/', `
-      <div class="kpis">
-        <a class="kpi" href="#/employees"><b>${d.headcount.total}</b><span>Employees (${d.headcount.probation} on probation)</span></a>
-        <a class="kpi" href="#/attendance"><b>${(at.present || 0) + (at.late || 0)}</b><span>Checked in today (${at.late || 0} late, ${at.planned_leave || at.on_leave || 0} on planned leave)</span></a>
-        <a class="kpi ${d.pending.leave ? 'alert' : ''}" href="#/leave"><b>${d.pending.leave}</b><span>Leave requests pending (${d.pending.leave_hr} with HR)</span></a>
-        <a class="kpi ${d.pending.requests ? 'alert' : ''}" href="#/requests"><b>${d.pending.requests}</b><span>Open HR requests</span></a>
-        <a class="kpi ${d.pending.awaiting_decision ? 'alert' : ''}" href="#/recruitment"><b>${d.pending.awaiting_decision}</b><span>Candidates awaiting your decision</span></a>
-        <a class="kpi" href="#/onboarding"><b>${d.pending.onboarding}</b><span>Onboarding forms pending</span></a>
+      <section class="hero"><div><small>${new Date().toLocaleDateString(H.locale, { weekday: 'long', day: 'numeric', month: 'long' })}</small>
+        <h2>Welcome back, <span>${esc(me.full_name.split(' ')[0])}</span></h2><p>${waiting ? `${waiting} item(s) are waiting for HR.` : 'Nothing is waiting for HR.'}</p></div>
+        <div class="hero-side"><div><div class="time">${checkedIn}/${d.headcount.total}</div><small>checked in today</small></div><a class="btn ghost small" href="#/approvals">Approvals</a></div></section>
+      ${H.tiles(quick)}
+      <div class="cards">
+        ${H.card('Attendance today', 'clock', `<div class="split">${H.donut(d.headcount.total ? (100 * checkedIn) / d.headcount.total : 0, 'Checked in')}
+          <ul class="stat-list"><li><i></i>On time<b>${at.present || 0}</b></li><li><i style="background:#b25e09"></i>Late<b>${at.late || 0}</b></li>
+          <li><i style="background:#8cc7c6"></i>Planned leave<b>${at.planned_leave || at.on_leave || 0}</b></li><li><i style="background:var(--line)"></i>Not checked in<b>${Math.max(0, d.headcount.total - checkedIn - (at.planned_leave || at.on_leave || 0))}</b></li></ul></div>`, { href: '#/attendance', link: 'View details' })}
+        ${H.card('Headcount', 'users', `<div class="big-figure"><b>${d.headcount.total}</b><span>${d.headcount.probation} on probation · ${d.headcount.notice} on notice · ${d.headcount.joined_30d} joined in 30 days</span></div>
+          ${bars(d.headcount.by_department.slice(0, 5).map((x) => ({ label: x.department, value: x.count, max: Math.max(1, d.headcount.total), text: x.count })))}`, { href: '#/employees' })}
+        ${H.card('Waiting for HR', 'audit', `<ul class="feed">${[['Leave requests', d.pending.leave_hr, '#/leave', 'calendar'], ['Helpdesk tickets', d.pending.requests, '#/requests', 'inbox'],
+          ['Timesheets', d.pending.timesheets || 0, '#/timesheets', 'timesheet'], ['Candidates to decide', d.pending.awaiting_decision, '#/recruitment', 'funnel'],
+          ['Onboarding in progress', d.pending.onboarding, '#/onboarding', 'onboard']].map(([t, n, h, ic]) => `<li><span class="feed-ic">${H.icon(ic)}</span><div><a href="${h}"><b>${t}</b></a></div><span class="end">${n ? pill('pending', String(n)) : pill('ok', '0')}</span></li>`).join('')}</ul>`, { href: '#/approvals' })}
       </div>
       <div class="grid-2">
         <div class="panel"><div class="spread"><h3>Hiring funnel</h3><a href="#/recruitment">Open pipeline</a></div><div style="margin-top:14px">
@@ -95,9 +118,7 @@
           { label: 'Role', render: (r) => `<b>${esc(r.title)}</b><div class="faint">${esc(r.department)}</div>` },
           { label: 'Applicants', cls: 'n', render: (r) => r.applicants }, { label: 'Hired', cls: 'n', render: (r) => `${r.hired} / ${r.openings}` }],
           d.open_roles, { empty: 'No open roles.' })}</div></div>
-      <div class="grid-3">
-        <div class="panel"><h3>Headcount by department</h3><div style="margin-top:12px">${bars(d.headcount.by_department.map((x) => ({ label: x.department, value: x.count, max: Math.max(1, d.headcount.total), text: x.count })))}</div>
-          <p class="faint" style="margin-top:12px">Joined in last 30 days: ${d.headcount.joined_30d}. Attrition (12 months): ${d.attrition_12m}%. On notice: ${d.headcount.notice}.</p></div>
+      <div class="cards two">
         <div class="panel"><h3>Planned leave today</h3>${d.on_leave_today.length ? `<ul class="notice-list">${d.on_leave_today.map((x) => `<li><b>${esc(x.full_name)}</b> <span class="faint">${esc(x.leave_name)} until ${date(x.end_date)}</span></li>`).join('')}</ul>` : '<div class="empty">Everyone is in.</div>'}</div>
         <div class="panel"><h3>Next 30 days</h3><ul class="notice-list">
           ${ev.probation_ends.map((x) => `<li>${pill('probation', 'Probation ends')} <a href="#/employees/${x.id}">${esc(x.employee)}</a> <span class="faint">${date(x.date)}</span></li>`).join('')}
@@ -108,6 +129,90 @@
         { label: 'Employee', render: (e) => `<b>${esc(e.full_name)}</b> <span class="faint">${esc(e.employee_code)}</span>` },
         { label: 'Designation', render: (e) => esc(e.designation) }, { label: 'Joining', render: (e) => date(e.date_of_joining) }],
         d.recent_hires, { onClick: (e) => { window.location.hash = `#/employees/${e.id}`; } })}</div>`);
+    H.wireTiles(content, quick);
+  }
+
+  // ---------------------------------------------------------------- timesheets (all employees)
+  let tsStatus = 'submitted';
+  async function timesheetsPage() {
+    loading('Timesheets', '/timesheets');
+    const d = await api(`/api/hr/timesheets?status=${tsStatus}`);
+    view('Timesheets', '/timesheets', `<div class="filter-chips">${[['submitted', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Sent back'], ['all', 'All']].map(([k, v]) => `<button type="button" data-st="${k}" aria-pressed="${tsStatus === k}">${v}</button>`).join('')}</div>
+      <div class="panel">${timesheetTable(d.timesheets, tsStatus === 'submitted')}</div>`);
+    content.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => { tsStatus = b.dataset.st; timesheetsPage(); }));
+    wireTimesheetButtons(timesheetsPage);
+  }
+
+  function timesheetTable(rows, actions) {
+    return table([{ label: 'Employee', render: (t) => `<b>${esc(t.full_name)}</b><div class="faint">${esc(t.employee_code)} · ${esc(t.department || '')}</div>` },
+      { label: 'Week of', render: (t) => date(t.week_start) }, { label: 'Hours', cls: 'n', render: (t) => fmt(t.total_hours) },
+      { label: 'Work', render: (t) => (t.entries || []).map((e) => `${esc(e.project)}: ${fmt(e.hours.reduce((a, b) => a + b, 0))} h`).join('<br>') },
+      { label: 'Status', render: (t) => pill(t.status === 'submitted' ? 'pending' : t.status, { submitted: 'Waiting', approved: 'Approved', rejected: 'Sent back', draft: 'Draft' }[t.status] || t.status) + (t.comment ? `<div class="faint">${esc(t.comment)}</div>` : '') },
+      { label: '', render: (t) => (actions && t.status === 'submitted' ? `<div class="row"><button class="btn mint small" data-ts-ok="${t.id}">Approve</button><button class="btn ghost small" data-ts-back="${t.id}">Send back</button></div>` : '') }],
+      rows, { empty: 'No timesheets.' });
+  }
+
+  function wireTimesheetButtons(after) {
+    content.querySelectorAll('[data-ts-ok]').forEach((b) => b.addEventListener('click', async () => { const r = await act(b, 'Approving…', () => api(`/api/hr/timesheets/${b.dataset.tsOk}/decision`, { json: { approve: true } }), 'Timesheet approved.'); if (r) after(); }));
+    content.querySelectorAll('[data-ts-back]').forEach((b) => b.addEventListener('click', () => formDialog('Send timesheet back', '<label class="field">What needs to change?<textarea class="input" name="comment" rows="3" required></textarea></label>', 'Send back', async (data) => {
+      await api(`/api/hr/timesheets/${b.dataset.tsBack}/decision`, { json: { approve: false, comment: data.comment } }); toast('Sent back.', 'ok'); after(); return true;
+    })));
+  }
+
+  // ---------------------------------------------------------------- approvals (one place for everything waiting on HR)
+  async function approvalsPage() {
+    loading('Approvals', '/approvals');
+    const [lv, rq, dash, ts] = await Promise.all([api('/api/hr/leave?status=pending'), api('/api/hr/requests?status=active'), api('/api/hr/dashboard'), api('/api/hr/timesheets')]);
+    const p = dash.pending || {};
+    view('Approvals', '/approvals', `
+      <div class="panel"><div class="spread"><h3>Leave (${lv.requests.length})</h3><a href="#/leave">Leave</a></div>${leaveTable(lv.requests)}</div>
+      <div class="panel"><div class="spread"><h3>Helpdesk (${rq.requests.length})</h3><a href="#/requests">Helpdesk</a></div>${requestTable(rq.requests)}</div>
+      <div class="panel"><div class="spread"><h3>Timesheets (${ts.timesheets.length})</h3><a href="#/timesheets">Timesheets</a></div>${timesheetTable(ts.timesheets, true)}</div>
+      <div class="kpis">
+        <a class="kpi ${p.face_approvals ? 'alert' : ''}" href="#/attendance"><b>${p.face_approvals || 0}</b><span>Face check-in setups to review</span></a>
+        <a class="kpi ${p.awaiting_decision ? 'alert' : ''}" href="#/recruitment"><b>${p.awaiting_decision || 0}</b><span>Candidates to decide</span></a>
+        <a class="kpi" href="#/onboarding"><b>${p.onboarding || 0}</b><span>Onboarding in progress</span></a>
+        <a class="kpi ${p.reviews_due ? 'alert' : ''}" href="#/performance"><b>${p.reviews_due || 0}</b><span>Check-ins due</span></a>
+      </div>`);
+    wireLeaveButtons(() => approvalsPage());
+    wireTimesheetButtons(approvalsPage);
+  }
+
+  // ---------------------------------------------------------------- org view
+
+  async function orgView() {
+    loading('Org view', '/org');
+    const d = await api('/api/hr/org');
+    view('Org view', '/org', `<div class="panel">${d.people.length ? H.orgTree(d.people) : '<div class="empty">No employees yet.</div>'}</div>`);
+  }
+
+  // ---------------------------------------------------------------- announcements
+  function announcementDialog(after) {
+    formDialog('Post announcement', `<label class="field">Title<input class="input" name="title" required maxlength="150"></label>
+      <label class="field">Message<textarea class="input" name="body" rows="5"></textarea></label>
+      <div class="two"><label class="field">Category<select class="input" name="category">${options(['General', 'Policy', 'Event', 'Holiday', 'IT', 'Payroll'])}</select></label>
+        <label class="field">Show until <span class="hint">optional</span><input class="input" type="date" name="expires_on"></label></div>
+      <label class="check"><input type="checkbox" name="pinned"> Pin to the top of the employee home page</label>`, 'Post', async (data) => {
+      if (!data.title) throw new Error('Add a title.');
+      await api('/api/hr/announcements', { json: data });
+      toast('Announcement posted. Employees were notified.', 'ok');
+      if (after) after();
+      return true;
+    });
+  }
+
+  async function announcementsPage() {
+    loading('Announcements', '/announcements');
+    const d = await api('/api/hr/announcements');
+    view('Announcements', '/announcements', `<div class="spread"><span></span><button class="btn" id="new-ann">Post announcement</button></div>
+      <div class="panel">${table([{ label: 'Title', render: (a) => `<b>${esc(a.title)}</b>${a.pinned ? ` ${pill('info', 'Pinned')}` : ''}<div class="faint">${esc((a.body || '').slice(0, 120))}</div>` },
+        { label: 'Category', render: (a) => esc(a.category) }, { label: 'Posted', render: (a) => `${date(a.created_at)}<div class="faint">${esc(a.posted_by)}</div>` },
+        { label: 'Until', render: (a) => (a.expires_on ? date(a.expires_on) : '–') },
+        { label: '', render: (a) => `<div class="row"><button class="btn ghost small" data-pin="${a.id}" data-on="${a.pinned ? 0 : 1}">${a.pinned ? 'Unpin' : 'Pin'}</button><button class="btn ghost small" data-del="${a.id}">Delete</button></div>` }],
+        d.announcements, { empty: 'No announcements yet.' })}</div>`);
+    document.getElementById('new-ann').addEventListener('click', () => announcementDialog(announcementsPage));
+    content.querySelectorAll('[data-pin]').forEach((b) => b.addEventListener('click', async () => { await act(b, 'Saving…', () => api(`/api/hr/announcements/${b.dataset.pin}/pin`, { json: { pinned: b.dataset.on === '1' } })); announcementsPage(); }));
+    content.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { if (await confirmDialog('Delete this announcement?', 'Employees will no longer see it.', 'Delete')) { await api(`/api/hr/announcements/${b.dataset.del}`, { method: 'DELETE' }); announcementsPage(); } }));
   }
 
   // ---------------------------------------------------------------- recruitment
@@ -128,7 +233,7 @@
       document.querySelectorAll('.cand').forEach((b) => b.addEventListener('click', () => candidate(Number(b.dataset.id))));
     };
     view('Hiring pipeline', '/recruitment', `${recruitTabs('board')}
-      <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)}, mock test ${fmt(t.test)}%, interview ${fmt(t.interview)}. The agent screens, tests, interviews and emails candidates automatically.</p>
+      <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)} · test ${fmt(t.test)}% · interview ${fmt(t.interview)} (<a href="#/calibration">calibrate</a>)</p>
         <div class="toolbar"><select class="input" id="role-filter">${options(d.roles, pipelineRole, { valueKey: 'key', labelKey: 'title', blank: 'All roles' })}</select>
           <input class="input" type="search" id="cand-search" placeholder="Search candidates"></div></div>
       <div class="board" id="board"></div>`);
@@ -172,7 +277,7 @@
     const render = () => {
       const fresh = d.file_counts.new || 0;
       view('Hiring pipeline', '/recruitment', `${recruitTabs('drive')}
-        <div class="spread"><p class="muted" style="margin:0">Upload resumes for an opening (or add them to its SharePoint folder), then <b>Initiate screening</b>. Candidates who pass the resume screen (${fmt(t.ats)}) get the mock test link by email; who pass the test (${fmt(t.test)}%) get the interview link; who pass the interview (${fmt(t.interview)}) land in <b>Selected</b>. Everyone else lands in <b>Rejected</b> and is emailed the reason.</p>
+        <div class="spread"><p class="muted" style="margin:0">Pass marks: resume ${fmt(t.ats)} · test ${fmt(t.test)}% · interview ${fmt(t.interview)}</p>
           <div class="toolbar"><select class="input" id="drive-role">${options(openRoles, driveRole, { valueKey: 'key', labelKey: 'title' })}</select>
           <button class="btn ghost small" id="drive-refresh">Refresh</button></div></div>
         <div class="drive-boxes-head">
@@ -188,9 +293,9 @@
               <header><b>Portal resume folder</b>${pill('ok', 'Always available')}</header>
               <p class="faint small" style="margin:0">Stored in: <b>${esc(d.portal_folder.location)}</b></p>
               <p class="small" style="margin:0">${d.portal_folder.files} file(s) · ${d.portal_folder.bytes >= 1048576 ? `${(d.portal_folder.bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(d.portal_folder.bytes / 1024)} KB`}</p>
-              <div class="drop" id="drive-drop"><input type="file" id="drive-files" multiple accept=".pdf,.docx,.txt,.md" hidden>
+              <div class="drop" id="drive-drop"><input type="file" id="drive-files" multiple accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden>
                 <input type="file" id="drive-folder" webkitdirectory multiple hidden>
-                <b>Drop resumes or a whole folder here</b><div class="faint small">PDF, DOCX, TXT or MD – up to ${esc(String(d.max_upload_mb || 5))} MB each. The same file is never added twice.</div>
+                <b>Drop resumes or a whole folder here</b><div class="faint small">PDF, DOCX, TXT, MD, or scans and photos (JPG/PNG) – up to ${esc(String(d.max_upload_mb || 5))} MB each. The same file is never added twice.</div>
                 <div class="row" style="justify-content:center;margin-top:8px"><button type="button" class="btn small" id="pick-files">Choose files</button><button type="button" class="btn ghost small" id="pick-folder">Choose a folder</button></div>
                 <div class="faint small" id="drive-progress" aria-live="polite"></div></div>
             </section>
@@ -221,13 +326,13 @@
       const input = document.getElementById('drive-files');
       const folderInput = document.getElementById('drive-folder');
       const progress = document.getElementById('drive-progress');
-      const RESUME = /\.(pdf|docx|txt|md)$/i;
+      const RESUME = /\.(pdf|docx|txt|md|png|jpe?g)$/i;
       // Upload in small batches so a folder of hundreds of resumes goes through reliably.
       const upload = async (list) => {
         const all = [...list];
         const files = all.filter((f) => RESUME.test(f.name));
         const ignored = all.length - files.length;
-        if (!files.length) { toast(ignored ? 'No PDF, DOCX, TXT or MD resumes in what you chose.' : 'Nothing to upload.', 'error'); return; }
+        if (!files.length) { toast(ignored ? 'No PDF, DOCX, TXT, MD, JPG or PNG resumes in what you chose.' : 'Nothing to upload.', 'error'); return; }
         drop.classList.add('over');
         let added = 0; let done = 0; const skipped = []; const errors = [];
         try {
@@ -327,10 +432,51 @@
     const ev = app.evaluation;
     const iv = app.interview;
     const test = app.test;
-    const integ = (i) => (i ? Object.entries(i).filter(([, v]) => v).map(([k, v]) => `${label(k)}: ${v === true ? 'yes' : v}`).join(', ') || 'No flags' : '–');
+    const integ = (i) => (i ? Object.entries(i).filter(([k, v]) => v && !k.startsWith('proctor_')).map(([k, v]) => `${label(k)}: ${v === true ? 'yes' : v}`).join(', ') || 'No flags' : '–');
+    const monitoring = (m) => (!m || !m.monitored ? '<span class="faint">Camera monitoring was off.</span>'
+      : `${pill(m.status === 'terminated' ? 'no' : m.warnings ? 'wait' : 'ok', m.status === 'terminated' ? 'Stopped by monitoring' : `${m.warnings} warning(s)`)}
+         ${m.reason ? `<span class="faint">${esc(m.reason)}</span>` : ''}
+         ${(m.events || []).length ? `<ul class="monitor-events">${m.events.map((e) => `<li>${time(e.at)} – ${esc(e.label)}${e.action === 'duplicate' ? ' <span class="faint">(same incident)</span>' : ''}</li>`).join('')}</ul>` : ''}`);
+    const review = iv && iv.review;
+    const mark = (p) => {
+      const ai = p.ai;
+      const made = ai ? ai === 'made' : p.rules;
+      const cls = ai === 'partly' ? 'partly' : made ? 'made' : 'missed';
+      const icon = cls === 'made' ? '✓' : cls === 'partly' ? '◐' : '✕';
+      const by = ai ? `AI: ${ai}${p.rules ? ', rules: found' : ', rules: not found'}` : (p.rules ? 'found by rules' : 'not found by rules');
+      return `<li class="${cls}" title="${esc(by)}"><span aria-hidden="true">${icon}</span> ${esc(p.point)}</li>`;
+    };
+    // The same error on many hidden tests (e.g. a renamed function) is shown once.
+    const groupFailures = (list) => list.reduce((out, f) => {
+      const same = out.find((x) => x.error === f.error);
+      if (same) { same.n += 1; if (!same.kind.includes(f.kind)) same.kind += `, ${f.kind}`; } else out.push({ kind: f.kind, error: f.error, n: 1 });
+      return out;
+    }, []);
+    const tests = (t) => {
+      if (!t) return '';
+      if (!t.executed) return `<p class="faint">Code not executed: ${esc(t.reason || '')}</p>`;
+      return `<p>${pill(t.passed === t.total ? 'ok' : t.passed ? 'wait' : 'no', `${t.passed} / ${t.total} hidden tests`)}
+        ${t.performance_passed === false ? pill('no', 'large input: too slow or failed') : t.performance_passed ? pill('ok', 'large input passed') : ''}</p>
+        ${(t.failures || []).length ? `<ul class="faint small">${groupFailures(t.failures).map((f) => `<li data-no-i18n>${esc(f.kind)}: ${esc(f.error)}</li>`).join('')}</ul>` : ''}`;
+    };
+    const evidence = (a, i) => `<article class="iv-answer">
+      <header><b>${i + 1}. ${esc(a.question)}</b><span>${pill(a.score >= app.thresholds.interview ? 'ok' : a.score >= 50 ? 'wait' : 'no', `${a.score}`)}
+        <span class="faint small">${a.ai_score !== null && a.ai_score !== undefined ? `AI ${a.ai_score} · ` : ''}rules ${a.rules_score}</span></span></header>
+      ${a.answer_type === 'code' ? `<pre class="code" data-no-i18n><code>${esc(a.answer || '(no answer)')}</code></pre>` : `<p class="answer" data-no-i18n>${esc(a.answer || '(no answer)')}</p>`}
+      ${(a.key_points || []).length ? `<div class="kp"><span class="faint small">Model key points</span><ul class="kp-list" data-no-i18n>${a.key_points.map(mark).join('')}</ul></div>` : ''}
+      ${tests(a.test_results)}
+      ${a.ai_reason ? `<p class="ai-note"><b>AI judge:</b> <span data-no-i18n>${esc(a.ai_reason)}</span></p>` : ''}
+      ${(a.factual_errors || []).length ? `<p class="ai-note no"><b>Factual errors:</b> <span data-no-i18n>${a.factual_errors.map(esc).join('; ')}</span></p>` : ''}
+      ${(a.notes || []).length ? `<p class="faint small">${a.notes.map((n) => `<span>${esc(n)}</span>`).join(' ')}</p>` : ''}
+      ${a.model_solution ? `<details><summary>Model solution</summary><pre class="code" data-no-i18n><code>${esc(a.model_solution)}</code></pre></details>` : ''}
+    </article>`;
     const drawer = openDrawer(`
       <div class="drawer-head"><div><h2>${esc(app.full_name)}</h2><span class="faint">${esc(app.role_title)} – ${esc(app.stage.label)}</span></div><button class="btn ghost small" data-close>Close</button></div>
       <div class="drawer-body">
+        ${app.stage.key === 'interview_review' ? `<div class="stage-band action"><div><h3>Interview needs your review</h3>
+          <p>Nobody is rejected automatically. Read the answers below (with the key points each one made or missed), then decide.</p>
+          ${review && review.reasons.length ? `<ul>${review.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}</div>
+          <div class="row"><button class="btn mint" id="iv-clear">Clear interview</button><button class="btn ghost" id="iv-reject">Reject</button></div></div>` : ''}
         ${app.stage.key === 'interview_passed' ? `<div class="stage-band action"><div><h3>Your decision</h3><p>This candidate cleared every round. Selecting sends the offer email with the prefilled onboarding form.</p></div>
           <div class="row"><button class="btn mint" id="select">Select</button><button class="btn ghost" id="reject">Not selected</button></div></div>` : ''}
         ${app.stage.key === 'selected' && app.source !== 'drive' ? `<div class="stage-band passed"><div><h3>Selected – onboarding form sent</h3><p>The employee account is created automatically when the candidate submits the form.</p></div><button class="btn ghost" id="reject">Withdraw selection</button></div>` : ''}
@@ -350,11 +496,16 @@
         <section><h3>Resume screen – ATS ${fmt(app.ats_score)}</h3>
           ${bars((ats.score_breakdown || []).map((b) => ({ label: b.name, value: b.points, max: b.max, text: `${b.points} / ${b.max}` })))}
           <div class="chips">${(ats.matched_keywords || []).slice(0, 14).map((k) => `<span class="chip hit">${esc(k)}</span>`).join('')}${(ats.missing_keywords || []).slice(0, 10).map((k) => `<span class="chip miss">${esc(k)}</span>`).join('')}</div></section>
-        <section><h3>Mock test${test && test.percent !== null ? ` – ${fmt(test.percent)}%` : ''}</h3>${test ? `<dl class="kv"><dt>Status</dt><dd>${esc(test.status)}</dd><dt>Finished</dt><dd>${date(test.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(test.integrity))}</dd></dl>
+        <section><h3>Mock test${test && test.percent !== null ? ` – ${fmt(test.percent)}%` : ''}</h3>${test ? `<dl class="kv"><dt>Status</dt><dd>${esc(test.status)}</dd><dt>Finished</dt><dd>${date(test.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(test.integrity))}</dd>
+          <dt>Camera</dt><dd>${monitoring(test.monitoring)}</dd></dl>
           <div style="margin-top:10px">${bars((test.scorecard.topic_breakdown || []).map((x) => ({ label: x.label, value: x.correct, max: x.total, text: `${x.correct} / ${x.total}` })))}</div>` : '<span class="faint">Not started</span>'}</section>
-        <section><h3>Interview${iv && iv.score !== null ? ` – ${fmt(iv.score)}` : ''}</h3>${iv ? `<dl class="kv"><dt>Status</dt><dd>${esc(iv.status)}</dd><dt>Finished</dt><dd>${date(iv.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(iv.integrity))}</dd></dl>
+        <section><h3>Interview${iv && iv.score !== null ? ` – ${fmt(iv.score)}` : ''}</h3>${iv ? `<dl class="kv"><dt>Status</dt><dd>${esc(iv.status)}</dd><dt>Finished</dt><dd>${date(iv.completed_at, true)}</dd><dt>Integrity</dt><dd>${esc(integ(iv.integrity))}</dd>
+          <dt>Camera</dt><dd>${monitoring(iv.monitoring)}</dd>
+                    ${review ? `<dt>Scored by</dt><dd>${review.mode === 'ai_judge' ? `AI judge (80%) + key-point rules (20%) – AI ${review.ai_score}, rules ${review.rules_score}` : `Key-point rules only (no AI judge configured) – ${review.rules_score}`}</dd>` : ''}</dl>
           ${iv.report && iv.report.summary ? `<p style="margin-top:10px">${esc(iv.report.summary)}</p>` : ''}
-          <div class="transcript" style="margin-top:10px">${(iv.transcript || []).map((x) => `<article><b>${esc(x.question)}</b>${x.answer_type === 'code' ? `<pre class="code"><code>${esc(x.answer)}</code></pre>` : `<p>${esc(x.answer || '(no answer)')}</p>`}</article>`).join('')}</div>` : '<span class="faint">Not started</span>'}</section>
+          ${review && review.ai_summary ? `<p class="ai-note"><b>AI summary:</b> <span data-no-i18n>${esc(review.ai_summary)}</span></p>` : ''}
+          ${review ? `<div class="iv-evidence">${review.answers.map(evidence).join('')}</div>`
+            : `<div class="transcript" style="margin-top:10px">${(iv.transcript || []).map((x) => `<article><b>${esc(x.question)}</b>${x.answer_type === 'code' ? `<pre class="code"><code>${esc(x.answer)}</code></pre>` : `<p>${esc(x.answer || '(no answer)')}</p>`}</article>`).join('')}</div>`}` : '<span class="faint">Not started</span>'}</section>
         <section><h3>Emails sent</h3>${table([{ label: 'Sent', render: (e) => date(e.created_at, true) }, { label: 'Email', render: (e) => esc(e.subject) }, { label: '', render: (e) => pill(e.status === 'sent' ? 'ok' : 'no', e.status) }], app.emails, { empty: 'None yet.' })}</section>
         <section><h3>Timeline</h3><ol class="timeline">${app.events.map((e) => `<li><b>${esc(label(e.event))}</b> <span class="faint">${date(e.created_at, true)} by ${esc(e.actor)}</span></li>`).join('')}</ol></section>
       </div>`);
@@ -367,12 +518,22 @@
       });
     drawer.querySelector('#select')?.addEventListener('click', () => decide(true));
     drawer.querySelector('#reject')?.addEventListener('click', () => decide(false));
+    const reviewDecision = (clear) => formDialog(clear ? `Clear ${app.full_name}'s interview?` : `Reject ${app.full_name}?`,
+      `<p class="muted">${clear ? (app.source === 'drive' ? 'The candidate moves to Selected and receives the congratulations email.' : 'The interview counts as cleared and the normal next step follows (selection or your final decision).') : 'The candidate receives a polite rejection email for the interview round.'}</p>
+       <label class="field">Reason (kept in the audit log)<textarea class="input" name="note" rows="2" ${clear ? '' : 'required'}></textarea></label>`,
+      clear ? 'Clear interview' : 'Reject candidate', async (data) => {
+        await api(`/api/hr/recruitment/applications/${app.id}/interview-review`, { json: { clear, note: data.note } });
+        toast(clear ? 'Interview cleared.' : 'Rejected and the candidate was informed.', 'ok');
+        closeDrawer(); recruitment(); return true;
+      });
+    drawer.querySelector('#iv-clear')?.addEventListener('click', () => reviewDecision(true));
+    drawer.querySelector('#iv-reject')?.addEventListener('click', () => reviewDecision(false));
   }
 
   async function openings() {
     loading('Job openings', '/openings');
     const d = await api('/api/hr/recruitment/openings');
-    view('Job openings', '/openings', `<div class="spread"><p class="muted" style="margin:0">Candidates are scored against the job description and required skills you set here.</p><button class="btn" id="new-opening">New opening</button></div>
+    view('Job openings', '/openings', `<div class="spread"><span></span><button class="btn" id="new-opening">New opening</button></div>
       <div class="panel">${table([
         { label: 'Role', render: (r) => `<b>${esc(r.title)}</b><div class="faint">${esc(r.department)}, ${esc(r.location)}</div>` },
         { label: 'Experience', render: (r) => esc(r.experience) }, { label: 'Offer CTC', cls: 'n', render: (r) => money(r.annual_ctc) },
@@ -412,7 +573,7 @@
     benchRole = benchRole || (roles[0] && roles[0].key) || '';
     const d = benchRole ? await api(`/api/hr/recruitment/benchmark/${benchRole}`) : { candidates: [], averages: {} };
     const comps = Object.keys(d.averages || {});
-    view('Benchmarking', '/benchmark', `<div class="spread"><p class="muted" style="margin:0">Candidates for one role ranked on the same criteria. Competency scores come from the resume, test and interview evidence.</p>
+    view('Benchmarking', '/benchmark', `<div class="spread"><span></span>
       <select class="input" id="bench-role" style="width:auto">${options(roles, benchRole, { valueKey: 'key', labelKey: 'title' })}</select></div>
       <div class="panel">${table([
         { label: '#', render: (c) => c.rank }, { label: 'Candidate', render: (c) => `<b>${esc(c.name)}</b><div class="faint">${esc(label(c.stage))}</div>` },
@@ -423,6 +584,97 @@
       ], d.candidates, { empty: 'No candidate for this role has taken the mock test yet.', onClick: (c) => { window.location.hash = `#/recruitment/${c.id}`; } })}
       ${comps.length && d.candidates.length ? `<p class="faint" style="margin-top:10px">Role averages: ${comps.map((n) => `${esc(n)} ${fmt(d.averages[n])}`).join(', ')}. Green is at or above the average.</p>` : ''}</div>`);
     document.getElementById('bench-role').addEventListener('change', (e) => { benchRole = e.target.value; benchmark(); });
+  }
+
+  // ---------------------------------------------------------------- calibration
+  let calRole = '';
+  async function calibrationPage() {
+    loading('Calibration', '/calibration');
+    const { openings: roles } = await api('/api/hr/recruitment/openings');
+    if (!roles.length) { view('Calibration', '/calibration', '<div class="empty">Create a job opening first.</div>'); return; }
+    if (!roles.some((r) => r.key === calRole)) calRole = roles[0].key;
+    let d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`);
+    const isAdmin = me.role === 'hr_admin';
+    const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)}%`);
+    const outcomeSelect = (s) => `<select class="input small" data-outcome="${s.id}" aria-label="Outcome for ${esc(s.file_name)}">
+      ${[['', 'Not labelled'], ['good', 'Good hire'], ['bad', 'Not suitable']].map(([v, t]) => `<option value="${v}" ${s.outcome === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    const dots = (st) => {
+      // Each good hire (green) and unsuitable candidate (red) on a 0-100 line, with the current and recommended marks.
+      const point = (v, cls) => `<i class="${cls}" style="left:${Math.max(0, Math.min(100, v))}%" title="${fmt(v)}"></i>`;
+      return `<div class="cal-strip" role="img" aria-label="Scores of good hires and unsuitable candidates">${st.good_scores.map((v) => point(v, 'g')).join('')}${st.bad_scores.map((v) => point(v, 'b')).join('')}
+        <b class="mark now" style="left:${st.current}%"><span>now ${fmt(st.current)}</span></b>
+        ${st.recommended !== null ? `<b class="mark rec" style="left:${st.recommended}%"><span>suggested ${fmt(st.recommended)}</span></b>` : ''}</div>`;
+    };
+    const stageCard = (key) => {
+      const st = d.stages[key];
+      const unit = key === 'test' ? '%' : '';
+      return `<div class="panel cal-stage"><div class="spread"><h3>${esc(st.label)}</h3>${st.auc !== null ? pill(st.auc >= 0.7 ? 'ok' : st.auc >= 0.6 ? 'wait' : 'no', `AUC ${st.auc}`) : pill('wait', 'not enough data')}</div>
+        <p class="faint">${st.good} good hire(s), ${st.bad} not suitable${key === 'ats' ? ` (portal history: ${st.history.good} / ${st.history.bad}; uploads: ${d.labelled.good} / ${d.labelled.bad})` : ' (from this portal\'s HR decisions)'}.</p><p class="faint" style="margin:0"><b>${esc(st.verdict)}</b></p>
+        ${st.good + st.bad ? dots(st) : ''}
+        <dl class="kv"><dt>Current mark</dt><dd>${fmt(st.current)}${unit}${st.good && st.bad ? ` – keeps ${pct(st.current_effect.keeps_good)} of good hires, screens out ${pct(st.current_effect.screens_out_bad)} of unsuitable` : ' – no outcomes yet to measure it against'}</dd>
+          <dt>Suggested</dt><dd>${st.recommended !== null ? `<b>${fmt(st.recommended)}${unit}</b> – the highest mark that keeps at least ${Math.round(d.target_recall * 100)}% of good hires` : `Needs at least ${d.min_per_group} examples in each group`}</dd></dl>
+        <details><summary>Every possible mark</summary>${table([{ label: 'Mark', cls: 'n', render: (r) => `${r.mark}${unit}` },
+          { label: 'Keeps good hires', cls: 'n', render: (r) => pct(r.keeps_good) }, { label: 'Screens out unsuitable', cls: 'n', render: (r) => pct(r.screens_out_bad) },
+          { label: 'Passed who are good', cls: 'n', render: (r) => pct(r.precision) }], st.table)}</details>
+        ${isAdmin ? `<div class="row" style="margin-top:10px">
+          <input class="input small" type="number" min="0" max="100" step="1" value="${st.recommended !== null ? st.recommended : st.current}" data-mark-input="${key}" aria-label="Pass mark for ${esc(st.label)}" style="width:90px">
+          <button class="btn small" data-apply="${key}" data-scope="opening">Apply to this opening</button>
+          <button class="btn ghost small" data-apply="${key}" data-scope="all">Apply to all openings</button></div>` : '<p class="faint small">Only an HR administrator can change pass marks.</p>'}
+      </div>`;
+    };
+    const render = () => {
+      const overrides = d.overrides.length ? `<p class="faint">Calibrated marks in use: ${d.overrides.map((o) => `${esc(d.stages[o.stage] ? d.stages[o.stage].label : o.stage)} ${fmt(o.value)} (${o.role_key ? 'this opening' : 'all openings'}, ${esc(o.updated_by)}, ${date(o.updated_at)})${isAdmin ? ` <button class="btn ghost small" data-reset="${o.stage}" data-scope="${o.role_key ? 'opening' : 'all'}">Reset</button>` : ''}`).join(' · ')}</p>` : '';
+      view('Calibration', '/calibration', `
+        <div class="spread"><p class="muted" style="margin:0;max-width:760px">Set the pass marks from Kairoz's own outcomes. Upload ${d.suggested_size[0]}–${d.suggested_size[1]} resumes of past applicants for this opening and mark each one; candidates HR already decided on in this portal are added automatically. Each resume is scored exactly like a new applicant.</p>
+          <select class="input" id="cal-role" style="width:auto">${options(roles, calRole, { valueKey: 'key', labelKey: 'title' })}</select></div>
+        <div class="kpis">${['ats', 'test', 'interview'].map((k) => `<div class="kpi"><b>${fmt(d.pass_marks[k])}${k === 'test' ? '%' : ''}</b><span>${esc(d.stages[k].label)} pass mark${d.pass_marks[k] !== d.defaults[k] ? ` (default ${fmt(d.defaults[k])})` : ''}</span></div>`).join('')}</div>
+        ${overrides}
+        <div class="grid-3">${['ats', 'test', 'interview'].map(stageCard).join('')}</div>
+        <div class="panel"><div class="spread"><h3>Past applicants for ${esc(d.opening.title)}</h3>
+          <div class="row"><button class="btn ghost small" id="cal-rescore">Score again</button><label class="btn small">Upload resumes<input type="file" id="cal-files" multiple accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" hidden></label></div></div>
+          <p class="faint">${d.labelled.good} good · ${d.labelled.bad} not suitable · ${d.labelled.unlabelled} not labelled yet. Only labelled resumes count.</p>
+          ${table([{ label: 'Resume', render: (x) => `<span data-no-i18n>${esc(x.file_name)}</span>${x.error ? `<div class="faint small">${esc(x.error)}</div>` : ''}` },
+            { label: 'Score', cls: 'n', render: (x) => (x.ats_score === null ? '–' : fmt(x.ats_score)) },
+            { label: 'Read as', render: (x) => esc((x.detail || {}).extraction || '–') },
+            { label: 'Outcome', render: outcomeSelect }, { label: '', render: (x) => `<button class="btn ghost small" data-remove-sample="${x.id}">Remove</button>` }],
+          d.samples, { empty: 'No past applicants uploaded yet.' })}</div>`);
+      document.getElementById('cal-role').addEventListener('change', (e) => { calRole = e.target.value; calibrationPage(); });
+      document.getElementById('cal-files').addEventListener('change', async (e) => {
+        const files = [...e.target.files];
+        if (!files.length) return;
+        toast(`Scoring ${files.length} resume(s)…`);
+        for (let i = 0; i < files.length; i += 10) {
+          const body = new FormData();
+          files.slice(i, i + 10).forEach((f) => body.append('files', f));
+          try {
+            const r = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/upload`, { method: 'POST', body });
+            d = r.calibration;
+            if (r.errors.length) toast(r.errors.slice(0, 3).join(' '), 'error');
+          } catch (error) { toast(error.message, 'error'); break; }
+        }
+        render();
+      });
+      document.getElementById('cal-rescore').addEventListener('click', async (e) => {
+        await act(e.currentTarget, 'Scoring…', async () => { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/rescore`, { method: 'POST' })).calibration; render(); }, 'Scored again.');
+      });
+      content.querySelectorAll('[data-outcome]').forEach((sel) => sel.addEventListener('change', async () => {
+        try { await api(`/api/hr/recruitment/calibration/samples/${sel.dataset.outcome}`, { method: 'PATCH', json: { outcome: sel.value } }); d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-remove-sample]').forEach((b) => b.addEventListener('click', async () => {
+        try { await api(`/api/hr/recruitment/calibration/samples/${b.dataset.removeSample}`, { method: 'DELETE' }); d = await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}`); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-apply]').forEach((b) => b.addEventListener('click', async () => {
+        const stage = b.dataset.apply;
+        const value = Number(content.querySelector(`[data-mark-input="${stage}"]`).value);
+        const ok = await confirmDialog(`Set the ${d.stages[stage].label.toLowerCase()} pass mark to ${value}?`, `It applies to ${b.dataset.scope === 'all' ? 'every opening' : d.opening.title} from the next decision. Candidates already decided are not changed.`, 'Apply');
+        if (!ok) return;
+        try { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/pass-mark`, { json: { stage, value, scope: b.dataset.scope } })).calibration; toast('Pass mark applied.', 'ok'); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+      content.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
+        try { d = (await api(`/api/hr/recruitment/calibration/${encodeURIComponent(calRole)}/pass-mark`, { json: { stage: b.dataset.reset, reset: true, scope: b.dataset.scope } })).calibration; toast('Back to the default pass mark.', 'ok'); render(); } catch (error) { toast(error.message, 'error'); }
+      }));
+    };
+    render();
   }
 
   // ---------------------------------------------------------------- onboarding
@@ -439,7 +691,7 @@
     const bindTabs = () => content.querySelectorAll('[data-otab]').forEach((b) => b.addEventListener('click', () => { onbTab = b.dataset.otab; onboarding(); }));
     if (onbTab === 'portal') {
       const d = await api('/api/hr/recruitment/onboarding');
-      view('Onboarding', '/onboarding', `${tabs()}<p class="muted" style="margin:0">Candidates who applied in the careers portal and were selected fill a form prefilled from their resume. When they submit, the employee record, account and salary structure are created and credentials are emailed.</p>
+      view('Onboarding', '/onboarding', `${tabs()}
         <div class="panel">${table([
           { label: 'Candidate', render: (o) => `<b>${esc(o.full_name)}</b><div class="faint">${esc(o.email)}</div>` }, { label: 'Role', render: (o) => esc(o.role_title) },
           { label: 'Status', render: (o) => pill(o.status === 'completed' ? 'completed' : 'pending', o.status === 'completed' ? 'Completed' : 'Waiting for candidate') },
@@ -454,7 +706,7 @@
       const n = (k) => d.counts[k] || 0;
       const listed = d.cases.filter((c) => c.status === 'listed');
       view('Onboarding', '/onboarding', `${tabs()}
-        <div class="spread"><p class="muted" style="margin:0">Build the list, then <b>Initiate onboarding</b>: each candidate gets a profile made from the resume and an onboarding login by email. They confirm the profile, upload documents and fill the KYC form. You verify the documents, send them for background verification and, once cleared, create the employee.</p>
+        <div class="spread"><span></span>
           <div class="row"><button class="btn ghost" id="onb-add-sel">Add from Selected${d.available.length ? ` (${d.available.length})` : ''}</button><button class="btn ghost" id="onb-add-man">Add manually</button>
           <button class="btn mint" id="onb-init" disabled>Initiate onboarding</button></div></div>
         <div class="kpis" style="margin:14px 0">
@@ -603,7 +855,9 @@
         async (data) => { if (!data.note) throw new Error('Add a short note.'); again(await post('/bgv-result', { result: 'failed', note: data.note })); return true; }));
       on('[data-do="create"]', () => formDialog('Create employee', `<p class="muted">Check the offer. The employee user ID and a temporary password are emailed to ${esc(c.email)}.</p>${offerFields()}`, 'Create employee', async (data) => {
         const r = await post('/create-employee', { offer: data });
-        confetti(); toast(`Employee ${r.employee_code} created. Credentials emailed.`, 'ok');
+        const mail = r.credentials_email || {};
+        confetti();
+        toast(mail.sent ? `Employee ${r.employee_code} created. Credentials emailed to ${c.email}.` : `Employee ${r.employee_code} created, but the credentials email failed: ${mail.error || 'unknown error'}. Use Resend credentials on the employee page.`, mail.sent ? 'ok' : 'error');
         again(r);
         return true;
       }, { wide: true }));
@@ -629,8 +883,7 @@
     document.getElementById('emp-q').addEventListener('input', (e) => { clearTimeout(timer); timer = setTimeout(() => { empFilter.q = e.target.value; employees(); }, 350); });
     document.getElementById('emp-dept').addEventListener('change', (e) => { empFilter.department = e.target.value; employees(); });
     document.getElementById('emp-status').addEventListener('change', (e) => { empFilter.status = e.target.value; employees(); });
-    document.getElementById('add-emp').addEventListener('click', () => formDialog('Add an existing employee', `
-      <p class="muted">For staff who joined before this portal. Candidates hired through the portal are created automatically.</p>
+        document.getElementById('add-emp').addEventListener('click', () => formDialog('Add an existing employee', `
       <div class="two"><label class="field">Full name<input class="input" name="full_name" required></label><label class="field">Email<input class="input" name="email" type="email" required></label></div>
       <div class="three"><label class="field">Designation<input class="input" name="designation"></label><label class="field">Department<input class="input" name="department" list="depts"></label>
         <label class="field">Date of joining<input class="input" name="date_of_joining" type="date"></label></div>
@@ -639,7 +892,7 @@
       <label class="field">Skills <span class="hint">comma separated</span><input class="input" name="skills"></label>
       <datalist id="depts">${d.departments.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`, 'Create and email credentials', async (data) => {
       const r = await api('/api/hr/employees', { json: data });
-      toast(r.message, 'ok');
+      toast(r.message, r.email && r.email.sent ? 'ok' : 'error');
       window.location.hash = `#/employees/${r.employee.id}`;
       return true;
     }, { wide: true }));
@@ -650,7 +903,8 @@
     const d = await api(`/api/hr/employees/${id}`);
     const e = d.employee;
     let tab = sessionStorage.getItem('emp-tab') || 'overview';
-    const tabs = { overview: 'Overview', job: 'Job & access', leave: 'Leave', pay: 'Payroll', requests: 'Requests', reviews: 'Performance', docs: 'Documents' };
+    const tabs = { overview: 'Overview', job: 'Job & access', leave: 'Leave', requests: 'Requests', reviews: 'Performance', docs: 'Documents' };
+    if (!tabs[tab]) tab = 'overview';
     const panes = {
       overview: () => `<div class="grid-2"><div class="panel"><h3>Personal</h3><dl class="kv">
           <dt>Email</dt><dd>${esc(e.email)}</dd><dt>Phone</dt><dd>${esc(e.phone || '–')}</dd><dt>Date of birth</dt><dd>${date(e.date_of_birth)}</dd>
@@ -670,19 +924,10 @@
           <div class="two"><label class="field">Location<input class="input" name="work_location" value="${esc(e.work_location)}"></label><label class="field">Employment type<select class="input" name="employment_type">${options(['Full-time', 'Contract', 'Internship'], e.employment_type)}</select></label></div>
           <button class="btn" style="justify-self:start">Save job details</button></form>
         <div class="panel stack"><h3>Portal access</h3><dl class="kv"><dt>User ID</dt><dd>${esc(e.user_id || '–')}</dd><dt>Account</dt><dd>${e.account_active ? pill('active') : pill('exited', 'deactivated')}</dd><dt>Last sign-in</dt><dd>${date(e.last_login_at, true)}</dd></dl>
-          ${e.account_id ? `<div class="row"><button class="btn ghost" id="reset-pw">Reset password</button><button class="btn ghost" id="toggle-acc">${e.account_active ? 'Deactivate account' : 'Reactivate account'}</button></div>` : ''}
-          <p class="faint" style="margin:0">Setting status to exited deactivates the account automatically.</p>
+          ${e.account_id ? `<div class="row"><button class="btn ghost" id="resend-cred">Resend credentials</button><button class="btn ghost" id="reset-pw">Reset password</button><button class="btn ghost" id="toggle-acc">${e.account_active ? 'Deactivate account' : 'Reactivate account'}</button></div>` : ''}
           <h3>Direct reports</h3>${(e.reports || []).map((r) => `<div><a href="#/employees/${r.id}">${esc(r.full_name)}</a> <span class="faint">${esc(r.designation)}</span></div>`).join('') || '<span class="faint">None</span>'}</div></div>`,
       leave: () => `<div class="balance-grid">${d.leave_balances.map((b) => `<div class="balance"><span class="faint">${esc(b.name)}</span><b>${fmt(b.available)}</b><span class="faint">of ${fmt(b.entitled)}, used ${fmt(b.used)}</span></div>`).join('')}</div>
         <div class="panel">${leaveTable(d.leave_requests, false)}</div><p><a href="#/attendance" data-emp-att="${e.id}">Attendance calendar</a></p><div id="emp-att"></div>`,
-      pay: () => `<div class="grid-2"><form class="panel stack" id="salary-form"><h3>Salary</h3>
-          ${d.salary ? `<p class="muted">Current CTC <b>${money(d.salary.annual_ctc)}</b> from ${date(d.salary.effective_from)}; monthly TDS ${money(d.salary.monthly_tds)}.</p>` : '<p class="muted">No salary structure yet.</p>'}
-          <div class="three"><label class="field">Annual CTC (₹)<input class="input" name="annual_ctc" type="number" min="1" step="1" value="${d.salary ? d.salary.annual_ctc : ''}" required></label>
-            <label class="field">Monthly TDS (₹)<input class="input" name="monthly_tds" type="number" min="0" step="1" value="${d.salary ? d.salary.monthly_tds : 0}"></label>
-            <label class="field">Effective from<input class="input" name="effective_from" type="date" value="${new Date().toISOString().slice(0, 10)}"></label></div>
-          <button class="btn" style="justify-self:start">Save salary</button></form>
-        <div class="panel"><h3>Payslips</h3>${table([{ label: 'Month', render: (p) => esc(p.period) }, { label: 'Gross', cls: 'n', render: (p) => money(p.gross) }, { label: 'Net', cls: 'n', render: (p) => `<b>${money(p.net_pay)}</b>` },
-          { label: '', render: (p) => `<a href="/api/hr/payslips/${p.id}/view" target="_blank" rel="noopener">Open</a>` }], d.payslips, { empty: 'No payslips yet.' })}</div></div>`,
       requests: () => `<div class="panel">${requestTable(d.requests)}</div>`,
       reviews: () => `<div class="panel"><div class="spread"><h3>Performance reviews</h3><button class="btn small" id="add-review">Add review</button></div>${table([
           { label: 'Period', render: (r) => esc(r.period_label) }, { label: 'Rating', render: (r) => `<b>${fmt(r.rating)}</b>/5` },
@@ -692,7 +937,7 @@
         ${table([{ label: 'Document', render: (x) => esc(x.title) }, { label: 'Issued', render: (x) => date(x.created_at) }], d.documents, { empty: 'No documents yet.' })}</div>`,
     };
     const render = () => {
-      view(e.full_name, '/employees', `<div class="spread"><div><h2>${esc(e.full_name)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(e.employee_code)} – ${esc(e.designation)}, ${esc(e.department || 'no department')} – reports to ${esc(e.manager_name || 'HR')} – joined ${date(e.date_of_joining)}</p></div>${pill(e.status)}</div>
+      view(e.full_name, '/employees', `<div class="spread"><div><h2>${esc(e.full_name)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(e.employee_code)} · ${esc(e.designation)}, ${esc(e.department || 'no department')} · reports to ${esc(e.manager_name || 'HR')} · joined ${date(e.date_of_joining)}</p></div>${pill(e.status)}</div>
         <div><div class="tabs" role="tablist">${Object.entries(tabs).map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${v}</button>`).join('')}</div><div id="tab-pane" class="stack">${panes[tab]()}</div></div>`);
       content.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; sessionStorage.setItem('emp-tab', tab); render(); }));
       wire();
@@ -700,10 +945,10 @@
     const wire = () => {
       const jobForm = document.getElementById('job-form');
       if (jobForm) jobForm.addEventListener('submit', async (ev) => { ev.preventDefault(); const r = await act(jobForm.querySelector('button'), 'Saving…', () => api(`/api/hr/employees/${id}`, { method: 'PUT', json: H.formObject(jobForm) }), 'Saved.'); if (r) employee({ id }); });
-      document.getElementById('reset-pw')?.addEventListener('click', async (ev) => { if (await confirmDialog('Reset password?', `${e.full_name} gets a temporary password by email and must set a new one.`, 'Reset and email')) act(ev.target, 'Resetting…', () => api(`/api/hr/accounts/${e.account_id}/reset-password`, { method: 'POST' }), 'Temporary password emailed.'); });
+      const emailResult = (r) => { if (r) toast(r.message, r.email && r.email.sent ? 'ok' : 'error'); };
+      document.getElementById('reset-pw')?.addEventListener('click', async (ev) => { if (await confirmDialog('Reset password?', `${e.full_name} gets a temporary password by email and must set a new one.`, 'Reset and email')) emailResult(await act(ev.target, 'Resetting…', () => api(`/api/hr/accounts/${e.account_id}/reset-password`, { method: 'POST' }))); });
+      document.getElementById('resend-cred')?.addEventListener('click', async (ev) => { if (await confirmDialog('Resend credentials?', `A new temporary password and the welcome email go to ${e.email}. The old password stops working.`, 'Resend')) emailResult(await act(ev.target, 'Sending…', () => api(`/api/hr/employees/${id}/resend-credentials`, { method: 'POST' }))); });
       document.getElementById('toggle-acc')?.addEventListener('click', async (ev) => { const r = await act(ev.target, 'Saving…', () => api(`/api/hr/accounts/${e.account_id}/active`, { json: { active: !e.account_active } }), 'Account updated.'); if (r) employee({ id }); });
-      const salary = document.getElementById('salary-form');
-      if (salary) salary.addEventListener('submit', async (ev) => { ev.preventDefault(); const r = await act(salary.querySelector('button'), 'Saving…', () => api(`/api/hr/employees/${id}/salary`, { json: H.formObject(salary) }), 'Salary saved.'); if (r) employee({ id }); });
       document.getElementById('add-review')?.addEventListener('click', () => reviewDialog(id, e.full_name));
       document.getElementById('gen-doc')?.addEventListener('click', async (ev) => { const r = await act(ev.target, 'Generating…', () => api(`/api/hr/employees/${id}/documents`, { json: { kind: document.getElementById('doc-kind').value } }), 'Document issued to the employee.'); if (r) employee({ id }); });
       wireLeaveButtons(() => employee({ id }));
@@ -856,64 +1101,40 @@
     }));
   }
 
-  // ---------------------------------------------------------------- payroll
-  let payPeriod = '';
-  async function payroll() {
-    loading('Payroll', '/payroll');
-    const d = await api(`/api/hr/payroll${payPeriod ? `?period=${payPeriod}` : ''}`);
-    const lastMonth = new Date(); lastMonth.setDate(0);
-    const suggested = `${lastMonth.getFullYear()}-${String(lastMonth.getMonth() + 1).padStart(2, '0')}`;
-    view('Payroll', '/payroll', `<div class="panel"><div class="spread"><div><h3>Run payroll</h3><p class="muted" style="margin:.3rem 0 0">Generates payslips for every active employee: pro-rated for joining date and unpaid leave, with PF, professional tax and TDS.</p></div>
-        <form class="row" id="run-form"><input class="input" type="month" name="period" value="${suggested}" style="width:auto"><button class="btn">Generate payslips</button></form></div></div>
-      <div class="panel"><div class="spread"><h3>Payslips ${d.period ? `– ${esc(d.period)}` : ''}</h3>${d.periods.length ? `<select class="input" id="pay-period" style="width:auto">${options(d.periods, d.period)}</select>` : ''}</div>
-        ${d.payslips.length ? `<div class="kpis" style="margin:12px 0"><div class="kpi"><b class="num" style="font-size:1.4rem">${money(d.totals.gross)}</b><span>Gross</span></div><div class="kpi"><b class="num" style="font-size:1.4rem">${money(d.totals.total_deductions)}</b><span>Deductions</span></div><div class="kpi"><b class="num" style="font-size:1.4rem">${money(d.totals.net_pay)}</b><span>Net payout</span></div></div>` : ''}
-        ${table([{ label: 'Employee', render: (p) => `<b>${esc(p.full_name)}</b><div class="faint">${esc(p.employee_code)}</div>` }, { label: 'Paid days', cls: 'n', render: (p) => `${fmt(p.paid_days)} / ${fmt(p.working_days)}` },
-          { label: 'LOP', cls: 'n', render: (p) => fmt(p.lop_days) }, { label: 'Gross', cls: 'n', render: (p) => money(p.gross) }, { label: 'Deductions', cls: 'n', render: (p) => money(p.total_deductions) },
-          { label: 'Net', cls: 'n', render: (p) => `<b>${money(p.net_pay)}</b>` }, { label: '', render: (p) => `<a href="/api/hr/payslips/${p.id}/view" target="_blank" rel="noopener">Open</a>` }], d.payslips, { empty: 'No payslips generated yet.' })}</div>
-      <div class="panel"><h3>Salary structures</h3>${table([{ label: 'Employee', render: (s) => `<b>${esc(s.full_name)}</b> <span class="faint">${esc(s.employee_code)}</span>` }, { label: 'Designation', render: (s) => esc(s.designation) },
-        { label: 'Annual CTC', cls: 'n', render: (s) => (s.annual_ctc ? money(s.annual_ctc) : pill('wait', 'not set')) }, { label: 'Monthly TDS', cls: 'n', render: (s) => money(s.monthly_tds) }],
-        d.structures, { onClick: (s) => { sessionStorage.setItem('emp-tab', 'pay'); window.location.hash = `#/employees/${s.id}`; } })}</div>`);
-    document.getElementById('run-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const period = e.target.period.value;
-      if (!(await confirmDialog(`Run payroll for ${period}?`, 'Existing payslips for this month are recalculated. Employees are notified of new payslips.', 'Generate'))) return;
-      const r = await act(e.target.querySelector('button'), 'Generating…', () => api('/api/hr/payroll/run', { json: { period } }));
-      if (r) { toast(`${r.generated} payslip(s) generated${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}.`, 'ok'); if (r.skipped.length) toast(r.skipped.map((s) => `${s.employee}: ${s.reason}`).join(' '), 'error'); payPeriod = period; payroll(); }
-    });
-    document.getElementById('pay-period')?.addEventListener('change', (e) => { payPeriod = e.target.value; payroll(); });
-  }
-
-  // ---------------------------------------------------------------- service desk
+  // ---------------------------------------------------------------- helpdesk
   function requestTable(rows) {
-    return table([{ label: 'Ref', render: (r) => `<b>${esc(r.ref)}</b>` }, { label: 'Employee', render: (r) => esc(r.employee_name || '') }, { label: 'Type', render: (r) => esc(r.kind_label) },
+    return table([{ label: 'Ref', render: (r) => `<b>${esc(r.ref)}</b>` }, { label: 'Employee', render: (r) => esc(r.employee_name || '') }, { label: 'Desk', render: (r) => esc(r.desk || '') }, { label: 'Type', render: (r) => esc(r.kind_label) },
       { label: 'Subject', render: (r) => esc(r.subject) }, { label: 'Amount', cls: 'n', render: (r) => (r.amount ? money(r.amount) : '') }, { label: 'Status', render: (r) => pill(r.status) },
       { label: 'Raised', render: (r) => date(r.created_at) }], rows, { empty: 'No requests.', onClick: (r) => { window.location.hash = `#/requests/${r.id}`; } });
   }
 
-  let reqFilter = { status: 'active', kind: '' };
+  let reqFilter = { status: 'active', kind: '', desk: '' };
   async function requests() {
-    loading('Service desk', '/requests');
-    const d = await api(`/api/hr/requests?status=${reqFilter.status}&kind=${reqFilter.kind}`);
-    view('Service desk', '/requests', `<div class="toolbar"><select class="input" id="rq-status">${options([{ value: 'active', label: 'Open & in progress' }, { value: 'approved', label: 'Approved' }, { value: 'resolved', label: 'Resolved' }, { value: 'rejected', label: 'Rejected' }, { value: 'all', label: 'All' }], reqFilter.status)}</select>
+    loading('Helpdesk', '/requests');
+    const d = await api(`/api/hr/requests?status=${reqFilter.status}&kind=${reqFilter.kind}&desk=${encodeURIComponent(reqFilter.desk)}`);
+    const chips = [['', 'All desks', Object.values(d.desk_counts || {}).reduce((a, b) => a + b, 0)], ...d.desks.map((k) => [k, k, (d.desk_counts || {})[k] || 0])];
+    view('Helpdesk', '/requests', `<div class="filter-chips" role="group" aria-label="Desk">${chips.map(([k, v, n]) => `<button type="button" data-desk="${esc(k)}" aria-pressed="${reqFilter.desk === k}">${esc(v)}<span>${n}</span></button>`).join('')}</div>
+      <div class="toolbar"><select class="input" id="rq-status">${options([{ value: 'active', label: 'Open & in progress' }, { value: 'approved', label: 'Approved' }, { value: 'resolved', label: 'Resolved' }, { value: 'rejected', label: 'Rejected' }, { value: 'all', label: 'All' }], reqFilter.status)}</select>
       <select class="input" id="rq-kind">${options(Object.entries(d.kinds).map(([k, v]) => ({ value: k, label: v })), reqFilter.kind, { blank: 'All types' })}</select></div>
       <div class="panel">${requestTable(d.requests)}</div>`);
     document.getElementById('rq-status').addEventListener('change', (e) => { reqFilter.status = e.target.value; requests(); });
     document.getElementById('rq-kind').addEventListener('change', (e) => { reqFilter.kind = e.target.value; requests(); });
+    content.querySelectorAll('[data-desk]').forEach((b) => b.addEventListener('click', () => { reqFilter.desk = b.dataset.desk; requests(); }));
   }
 
   async function requestDetail({ id }) {
-    loading('Service desk', '/requests');
+    loading('Helpdesk', '/requests');
     const { request: r } = await api(`/api/hr/requests/${id}`);
     const open = ['open', 'in_progress'].includes(r.status);
     const approveLabel = { reimbursement: 'Approve claim', attendance_correction: 'Approve and correct attendance', document: 'Issue document', exit: 'Accept resignation', ticket: 'Mark resolved' }[r.kind];
     view(r.ref, '/requests', `<div class="grid-2"><div class="panel stack"><div class="spread"><div><h2>${esc(r.subject)}</h2><p class="muted" style="margin:.3rem 0 0">${esc(r.kind_label)} from <a href="#/employees/${r.employee_id}">${esc(r.employee_name)}</a> (${esc(r.employee_code)}) – ${date(r.created_at, true)}</p></div>${pill(r.status)}</div>
         ${r.description ? `<p style="white-space:pre-wrap">${esc(r.description)}</p>` : ''}
-        <dl class="kv">${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
+        <dl class="kv"><dt>Desk</dt><dd>${esc(r.desk || '')}</dd>${r.category ? `<dt>Category</dt><dd>${esc(r.category)}</dd>` : ''}${r.amount ? `<dt>Amount</dt><dd>${money(r.amount)}</dd>` : ''}
           ${Object.entries(r.payload || {}).map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${esc(v)}</dd>`).join('')}${r.attachment_key ? `<dt>${r.kind === 'reimbursement' ? 'Bill' : 'Attachment'}</dt><dd><a href="/api/hr/requests/${r.id}/attachment" target="_blank" rel="noopener">${r.kind === 'reimbursement' ? 'Open bill (PDF)' : 'Open attachment'}</a></dd>` : (r.kind === 'reimbursement' ? '<dt>Bill</dt><dd><span class="pill no">No bill attached</span></dd>' : '')}
           ${r.resolution ? `<dt>Resolution</dt><dd>${esc(r.resolution)}</dd>` : ''}${r.handled_by ? `<dt>Handled by</dt><dd>${esc(r.handled_by)}</dd>` : ''}</dl>
         ${open ? `<form class="stack" id="resolve-form"><label class="field">Response to the employee<textarea class="input" name="resolution" rows="3"></textarea></label>
           <div class="row"><button class="btn mint" data-status="approved">${esc(approveLabel)}</button>${r.status === 'open' ? '<button class="btn ghost" data-status="in_progress">Mark in progress</button>' : ''}${r.kind !== 'ticket' ? '<button class="btn ghost" data-status="rejected">Reject</button>' : ''}</div></form>` : ''}
-        <a class="btn ghost" href="#/requests" style="justify-self:start">Back to service desk</a></div>
+        <a class="btn ghost" href="#/requests" style="justify-self:start">Back to helpdesk</a></div>
       <div class="panel stack"><h3>Conversation</h3><div class="transcript">${r.comments.map((c) => `<article><b>${esc(c.author)}</b> <span class="faint">${esc(c.author_role)} – ${date(c.created_at, true)}</span><p>${esc(c.body)}</p></article>`).join('') || '<span class="faint">No messages yet.</span>'}</div>
         <form class="row" id="hr-comment"><input class="input" name="body" placeholder="Reply to the employee" style="flex:1"><button class="btn">Send</button></form></div></div>`);
     const form = document.getElementById('resolve-form');
@@ -930,11 +1151,12 @@
   async function policies() {
     loading('Policies', '/policies');
     const d = await api('/api/hr/policies');
-    view('Policies', '/policies', `<div class="spread"><p class="muted" style="margin:0">Employees read these in their portal, and the HR assistant answers questions from them word for word.</p><button class="btn" id="new-policy">New policy</button></div>
-      <div class="stack">${d.policies.map((p) => `<details class="policy"><summary><span>${esc(p.title)}</span><span class="row"><span class="faint">${esc(p.category)} – updated ${date(p.updated_at)}</span><button class="btn ghost small" data-edit="${p.id}">Edit</button></span></summary><div>${esc(p.body)}</div></details>`).join('')}</div>`);
+    const acks = Object.fromEntries((d.acknowledgements || []).map((a) => [a.id, a]));
+    view('Policies', '/policies', `<div class="spread"><span></span><button class="btn" id="new-policy">New policy</button></div>
+      <div class="stack">${d.policies.map((p) => `<details class="policy"><summary><span>${esc(p.title)}</span><span class="row">${acks[p.id] ? `<span class="faint">${acks[p.id].acknowledged}/${acks[p.id].employees} acknowledged</span>` : ''}<span class="faint">${esc(p.category)} · updated ${date(p.updated_at)}</span><button class="btn ghost small" data-edit="${p.id}">Edit</button></span></summary><div>${esc(p.body)}</div></details>`).join('')}</div>`);
     const dialog = (p) => formDialog(p ? `Edit ${p.title}` : 'New policy', `<div class="two"><label class="field">Title<input class="input" name="title" required value="${esc(p ? p.title : '')}"></label>
       <label class="field">Category<input class="input" name="category" value="${esc(p ? p.category : 'General')}"></label></div>
-      <label class="field">Policy text <span class="hint">one rule per line works best for the assistant</span><textarea class="input" name="body" rows="12">${esc(p ? p.body : '')}</textarea></label>
+      <label class="field">Policy text <span class="hint">one rule per line</span><textarea class="input" name="body" rows="12">${esc(p ? p.body : '')}</textarea></label>
       ${p ? '<button type="button" class="btn ghost small" id="del-policy" style="justify-self:start">Delete policy</button>' : ''}`, 'Save policy', async (data) => {
       if (p) await api(`/api/hr/policies/${p.id}`, { method: 'PUT', json: data }); else await api('/api/hr/policies', { json: data });
       toast('Policy saved.', 'ok'); policies(); return true;
@@ -952,7 +1174,7 @@
   async function talent() {
     loading('Talent & skills', '/talent');
     const [map, roles] = await Promise.all([api('/api/hr/talent/skills'), api('/api/hr/recruitment/openings')]);
-    view('Talent & skills', '/talent', `<div class="panel stack"><h3>Find people inside Kairoz first</h3><p class="muted" style="margin:0">Search existing employees by the skills a project or opening needs, before hiring externally.</p>
+    view('Talent & skills', '/talent', `<div class="panel stack"><h3>Find internal candidates</h3>
         <form class="stack" id="talent-form"><div class="two"><label class="field">Required skills <span class="hint">comma separated</span><input class="input" name="required" placeholder="Python, Machine Learning, AWS"></label>
           <label class="field">Or use an opening's skills<select class="input" name="role_key">${options(roles.openings, '', { valueKey: 'key', labelKey: 'title', blank: 'Choose an opening' })}</select></label></div>
           <label class="field">Nice to have<input class="input" name="nice_to_have" placeholder="Docker, MLOps"></label><button class="btn" style="justify-self:start">Search employees</button></form>
@@ -974,7 +1196,7 @@
   async function performance() {
     loading('Performance', '/performance');
     const [due, intel] = await Promise.all([api('/api/hr/performance/due'), api('/api/hr/performance/intelligence')]);
-    view('Performance', '/performance', `<div class="panel"><h3>Check-ins due</h3><p class="faint">3, 6 and 12 months after joining. Managers can record them from their team page; HR from the employee profile.</p>${table([
+    view('Performance', '/performance', `<div class="panel"><h3>Check-ins due</h3>${table([
         { label: 'Employee', render: (x) => `<b>${esc(x.full_name)}</b> <span class="faint">${esc(x.employee_code)}</span>` }, { label: 'Designation', render: (x) => esc(x.designation) },
         { label: 'Check-in', render: (x) => esc(x.period_label) }, { label: 'Due', render: (x) => date(x.due_on) },
         { label: '', render: (x) => `<button class="btn small" data-review="${x.id}" data-name="${esc(x.full_name)}">Record</button>` }], due.due, { empty: 'No check-ins due.' })}</div>
@@ -985,37 +1207,6 @@
         ${intel.people.length ? `<h4 style="margin-top:16px">Reviewed hires</h4>${table([{ label: 'Employee', render: (p) => esc(p.name) }, { label: 'Role', render: (p) => esc(p.role) },
           { label: 'Avg rating', cls: 'n', render: (p) => fmt(p.rating) }, { label: 'ATS', cls: 'n', render: (p) => fmt(p.ats) }, { label: 'Test', cls: 'n', render: (p) => fmt(p.test) }, { label: 'Interview', cls: 'n', render: (p) => fmt(p.interview) }], intel.people)}` : ''}</div>`);
     content.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', () => reviewDialog(b.dataset.review, b.dataset.name)));
-  }
-
-  // ---------------------------------------------------------------- admin
-  async function access() {
-    loading('Access & accounts', '/access');
-    const d = await api('/api/hr/accounts');
-    view('Access & accounts', '/access', `<div class="spread"><p class="muted" style="margin:0">Every person signs in with a unique user ID. Employee accounts are created at onboarding; add HR colleagues here.</p><button class="btn" id="new-hr">Add HR user</button></div>
-      <div class="panel">${table([{ label: 'User ID', render: (a) => `<b>${esc(a.user_id)}</b>` }, { label: 'Name', render: (a) => `${esc(a.full_name)}<div class="faint">${esc(a.email)}</div>` },
-        { label: 'Role', render: (a) => esc({ hr_admin: 'HR administrator', hr: 'HR', employee: 'Employee' }[a.role]) },
-        { label: 'Status', render: (a) => (a.is_active ? (a.must_change_password ? pill('wait', 'temporary password') : pill('active')) : pill('exited', 'deactivated')) + (a.locked_until && new Date(a.locked_until) > new Date() ? ` ${pill('no', 'locked')}` : '') },
-        { label: 'Last sign-in', render: (a) => date(a.last_login_at, true) },
-        { label: '', render: (a) => (a.id === me.id ? '<span class="faint">you</span>' : `<div class="row"><button class="btn ghost small" data-reset="${a.id}">Reset password</button><button class="btn ghost small" data-toggle="${a.id}" data-active="${a.is_active}">${a.is_active ? 'Deactivate' : 'Reactivate'}</button></div>`) }], d.accounts)}</div>`);
-    document.getElementById('new-hr').addEventListener('click', () => formDialog('Add HR user', `<div class="two"><label class="field">Full name<input class="input" name="full_name" required></label><label class="field">Work email<input class="input" type="email" name="email" required></label></div>
-      <label class="field">Role<select class="input" name="role">${options([{ value: 'hr', label: 'HR' }, ...(me.role === 'hr_admin' ? [{ value: 'hr_admin', label: 'HR administrator' }] : [])])}</select></label>
-      <p class="faint">They receive a KZH user ID and a temporary password by email.</p>`, 'Create and email', async (data) => { const r = await api('/api/hr/accounts', { json: data }); toast(r.message, 'ok'); access(); return true; }));
-    content.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => { if (await confirmDialog('Reset password?', 'A temporary password is emailed; all their sessions are signed out.', 'Reset')) act(b, 'Resetting…', () => api(`/api/hr/accounts/${b.dataset.reset}/reset-password`, { method: 'POST' }), 'Temporary password emailed.'); }));
-    content.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => { const r = await act(b, 'Saving…', () => api(`/api/hr/accounts/${b.dataset.toggle}/active`, { json: { active: b.dataset.active !== '1' } }), 'Account updated.'); if (r) access(); }));
-  }
-
-  async function emails() {
-    loading('Email log', '/emails');
-    const d = await api('/api/hr/recruitment/emails');
-    view('Email log', '/emails', `<div class="panel">${table([{ label: 'Sent', render: (e) => date(e.created_at, true) }, { label: 'To', render: (e) => esc(e.recipient) }, { label: 'Email', render: (e) => esc(e.subject) },
-      { label: 'Via', render: (e) => esc(e.backend) }, { label: 'Status', render: (e) => pill(e.status === 'sent' ? 'ok' : 'no', e.status) + (e.error ? `<div class="faint">${esc(e.error)}</div>` : '') }], d.emails, { empty: 'No emails yet.' })}</div>`);
-  }
-
-  async function audit() {
-    loading('Audit log', '/audit');
-    const d = await api('/api/hr/audit');
-    view('Audit log', '/audit', `<div class="panel"><p class="faint">Who did what: sign-ins, profile views, salary changes, approvals and account changes.</p>${table([{ label: 'When', render: (e) => date(e.created_at, true) }, { label: 'Actor', render: (e) => esc(e.actor) },
-      { label: 'Action', render: (e) => esc(label(e.action)) }, { label: 'Record', render: (e) => `${esc(e.entity)} ${esc(e.entity_id)}` }, { label: 'Detail', render: (e) => `<span class="faint">${esc(JSON.stringify(e.detail || {})).slice(0, 140)}</span>` }], d.events)}</div>`);
   }
 
   boot();

@@ -120,3 +120,52 @@ def test_arabic_language_pack_is_valid():
             assert int(ref) <= groups, (source_pattern, template)
     js = (STATIC / "js" / "i18n.js").read_text(encoding="utf-8")
     assert "hrm_lang" in js and "/api/auth/language" in js
+
+
+def _pack(name: str) -> dict:
+    import json
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "src/hr_management/static/js/i18n" / name).read_text(encoding="utf-8")
+    return json.loads(text[text.index("window.HRM_I18N = ") + len("window.HRM_I18N = "):text.rindex("};") + 1])
+
+
+def test_hindi_is_offered_and_loaded(app):
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    client.cookies.set("hrm_lang", "hi")
+    page = client.get("/login")
+    assert _html_lang(page) == ("hi", "ltr")
+    assert "/static/js/i18n/hi.js" in page.text and "Noto+Sans+Devanagari" in page.text
+    assert 'value="hi"' in client.get("/").text  # in the language menu
+    assert client.post("/api/auth/language", json={"lang": "hi"}).status_code == 200
+
+
+def test_hindi_pack_covers_every_arabic_entry():
+    """Both packs translate the same English text, so a string added to one is not forgotten in the other."""
+    import re
+
+    ar, hi = _pack("ar.js"), _pack("hi.js")
+    assert set(hi["strings"]) == set(ar["strings"])
+    assert [p[0] for p in hi["patterns"]] == [p[0] for p in ar["patterns"]]
+    for source, template in hi["patterns"]:
+        groups = re.compile(source).groups
+        assert all(int(n) <= groups for n in re.findall(r"\$[LS]?(\d)", template)), source
+
+
+def test_asset_links_change_when_static_files_change(app):
+    """Browsers must not keep an old i18n.js after an update (it would ignore new languages)."""
+    from fastapi.testclient import TestClient
+
+    from hr_management import __version__
+    from hr_management.api.pages import asset_version
+
+    client = TestClient(app)
+    version = asset_version()
+    assert version.startswith(__version__ + "-") and len(version) > len(__version__) + 5
+    client.cookies.set("hrm_lang", "hi")
+    page = client.get("/login").text
+    assert f"/static/js/i18n.js?v={version}" in page and f"/static/js/i18n/hi.js?v={version}" in page
+    assert "immutable" in client.get(f"/static/js/i18n.js?v={version}").headers["cache-control"]
+    assert client.get("/static/js/i18n.js").headers["cache-control"] == "no-cache"

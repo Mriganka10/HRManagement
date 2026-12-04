@@ -9,6 +9,7 @@
 
 * **Temporary passwords** (onboarding, HR reset, new HR user) are random and 12 characters long. The user must change the password before any other API call works.
 * **Password rules**: at least 10 characters, letters and numbers, not containing the user ID or email, not a common password.
+* **Forgot password?** (self-service, on `/login`): the person enters their user ID and a 6-digit code is emailed to the address HR has on file. The answer on screen is identical whether or not the user ID exists, so the form cannot be used to discover user IDs. The code is stored hashed, is single use, expires after `HRM_OTP_TTL_MINUTES` (10) and is locked after 5 wrong guesses; requesting a new one cancels the old one. Requests are rate-limited per IP and per user ID. A successful reset clears any lockout, signs the account out everywhere, is audited and is confirmed by email. Deactivated accounts get no code.
 * **Sessions**: an HMAC-signed, HTTP-only, `SameSite=Lax` cookie, `Secure` in production, lasting 12 hours.
   - Staff sessions carry the account's `session_version`.
   - A password change, reset or deactivation increments it, which signs the account out everywhere.
@@ -37,6 +38,12 @@
 * Face check-in keeps 3 set-up photos and their numeric templates, plus one photo per face check-in, in private storage; only HR can open them; HR can reset a face set-up, which deletes its photos.
 * Fingerprints never reach the server: WebAuthn devices sign a one-time challenge (used once, 5-minute expiry) with a device-bound key. Check-in attempts are rate-limited per employee.
 * Details: [CHECK_IN.md](CHECK_IN.md).
+
+## Assessment monitoring and interview code
+
+* Camera monitoring runs in the candidate's browser. **No video or audio is uploaded or stored**; only the type of event (for example "more than one face") and its time are kept, as evidence for HR, never as an automatic rejection.
+* Candidates' interview code runs in a sandbox: a separate process per run with an empty environment, CPU, memory and file-size limits, no new processes, and no file, network or process access (Python audit hook; Node permission model with an empty context; SQL limited to `SELECT` on an in-memory copy). On AWS it runs in a sidecar container with no secrets, a read-only file system and no Linux capabilities. Expected answers never enter the sandbox.
+* Scanned resumes are read with OCR in memory; only the original file is stored.
 
 ## LLM safety (when enabled)
 
@@ -69,4 +76,5 @@ HR can read it under **Admin → Audit log**. Every email sent is in `email_log`
 * Put AWS WAF managed rules in front of the ALB.
 * Turn on RDS Multi-AZ and keep deletion protection on.
 * Consider column-level encryption (KMS) for PAN and bank fields if your compliance programme requires it. The masking and audit already limit who sees them.
+* Keep `HRM_INTERVIEW_REVIEW=flagged` so no candidate is rejected on an AI interview score alone, and set `LLM_API_KEY_SECRET_ARN` so answers are judged against model key points by the AI judge. Automated hiring decisions are regulated in some places (EU AI Act "high-risk", New York City bias audits) and India's DPDP Act requires notice and consent for processing candidates' data.
 * Define a data retention period for rejected candidates' resumes. Delete them with an S3 lifecycle rule on `hrm/resumes/` and a scheduled cleanup of old `applications`.

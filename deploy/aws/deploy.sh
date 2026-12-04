@@ -41,7 +41,10 @@ aws cloudformation deploy \
     AssignPublicIp="${ASSIGN_PUBLIC_IP:-DISABLED}" CertificateArn="$CERTIFICATE_ARN" PublicBaseUrl="$PUBLIC_BASE_URL" \
     ImageUri="$IMAGE_URI" EmailFrom="$EMAIL_FROM" BootstrapHrEmail="${BOOTSTRAP_HR_EMAIL:-}" \
     DesiredCount="${DESIRED_COUNT:-2}" MaxCount="${MAX_COUNT:-4}" DbInstanceClass="${DB_INSTANCE_CLASS:-db.t4g.small}" \
-    DbMultiAz="${DB_MULTI_AZ:-false}" LlmApiKeySecretArn="${LLM_API_KEY_SECRET_ARN:-}"
+    DbMultiAz="${DB_MULTI_AZ:-false}" LlmApiKeySecretArn="${LLM_API_KEY_SECRET_ARN:-}" \
+    MsTenantId="${MS_TENANT_ID:-}" MsClientId="${MS_CLIENT_ID:-}" MsClientSecretArn="${MS_CLIENT_SECRET_ARN:-}" \
+    MsDriveId="${MS_DRIVE_ID:-}" MsResumeFolder="${MS_RESUME_FOLDER:-HR Resumes}" \
+    UnplannedLeaveFrom="${UNPLANNED_LEAVE_FROM:-}" CandidateLinkDays="${CANDIDATE_LINK_DAYS:-14}"
 
 aws cloudformation describe-stacks --region "$AWS_REGION" --stack-name "$STACK_NAME" \
   --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table

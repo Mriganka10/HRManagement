@@ -63,9 +63,38 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional. Secrets Manager ARN holding an OpenAI-compatible API key (plain string) for the AI review layer.
+  # --- Optional: resume drive on the company SharePoint (Microsoft Graph). Leave MsClientSecretArn empty to keep it off.
+  MsTenantId:
+    Type: String
+    Default: ""
+    Description: Microsoft Entra ID (Azure AD) tenant ID.
+  MsClientId:
+    Type: String
+    Default: ""
+    Description: App registration (client) ID with the Graph application permission Files.ReadWrite.All.
+  MsClientSecretArn:
+    Type: String
+    Default: ""
+    Description: Secrets Manager ARN holding the app registration's client secret (plain string). Empty = SharePoint off.
+  MsDriveId:
+    Type: String
+    Default: ""
+    Description: Drive ID of the SharePoint document library that holds the resume folder.
+  MsResumeFolder:
+    Type: String
+    Default: HR Resumes
+  UnplannedLeaveFrom:
+    Type: String
+    Default: ""
+    Description: Optional YYYY-MM-DD. Missed working days count as Unplanned Leave / LWP only from this date.
+  CandidateLinkDays:
+    Type: String
+    Default: "14"
 
 Conditions:
   HasLlm: !Not [!Equals [!Ref LlmApiKeySecretArn, ""]]
+  HasSharePoint: !Not [!Equals [!Ref MsClientSecretArn, ""]]
+  HasUnplannedFrom: !Not [!Equals [!Ref UnplannedLeaveFrom, ""]]
 
 Resources:
   # ------------------------------------------------------------------ secrets & storage
@@ -76,6 +105,15 @@ Resources:
       Description: Signs session cookies and hashes sign-in codes. Rotating it signs everyone out.
       GenerateSecretString:
         PasswordLength: 64
+        ExcludePunctuation: true
+
+  CodeRunnerToken:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "${AppName}/code-runner-token"
+      Description: Shared between the portal and its code-runner sidecar (runs interview code in a sandbox).
+      GenerateSecretString:
+        PasswordLength: 48
         ExcludePunctuation: true
 
   FilesBucket:
@@ -189,8 +227,10 @@ Resources:
                 Action: secretsmanager:GetSecretValue
                 Resource:
                   - !Ref AppSecretKey
+                  - !Ref CodeRunnerToken
                   - !GetAtt Database.MasterUserSecret.SecretArn
                   - !If [HasLlm, !Ref LlmApiKeySecretArn, !Ref AWS::NoValue]
+                  - !If [HasSharePoint, !Ref MsClientSecretArn, !Ref AWS::NoValue]
 
   TaskRole:
     Type: AWS::IAM::Role
@@ -206,6 +246,10 @@ Resources:
                 Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
                 Resource: !Sub "${FilesBucket.Arn}/hrm/*"
+              - Sid: ResumeOcr   # only used when HRM_OCR=textract (the image ships with Tesseract)
+                Effect: Allow
+                Action: [textract:DetectDocumentText]
+                Resource: "*"
               - Sid: Email
                 Effect: Allow
                 Action: [ses:SendEmail, ses:SendRawEmail]
@@ -285,6 +329,8 @@ Resources:
       RuntimePlatform: { CpuArchitecture: ARM64, OperatingSystemFamily: LINUX }
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
       TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: runner-tmp   # the code runner's only writable place (its root file system is read-only)
       ContainerDefinitions:
         - Name: web
           Image: !Ref ImageUri
@@ -308,17 +354,60 @@ Resources:
             - { Name: HRM_BOOTSTRAP_HR_EMAIL, Value: !Ref BootstrapHrEmail }
             - { Name: HRM_RATE_LIMITS, Value: "on" }
             - { Name: WEB_CONCURRENCY, Value: "2" }
+            - { Name: HRM_CANDIDATE_LINK_DAYS, Value: !Ref CandidateLinkDays }
+            # Interview code runs in the code-runner sidecar below (no secrets, read-only, no capabilities).
+            - { Name: HRM_CODE_RUNNER, Value: service }
+            - { Name: HRM_CODE_RUNNER_URL, Value: "http://127.0.0.1:8090" }
+            - !If [HasUnplannedFrom, { Name: HRM_UNPLANNED_LEAVE_FROM, Value: !Ref UnplannedLeaveFrom }, !Ref AWS::NoValue]
+            - !If [HasSharePoint, { Name: HRM_MS_TENANT_ID, Value: !Ref MsTenantId }, !Ref AWS::NoValue]
+            - !If [HasSharePoint, { Name: HRM_MS_CLIENT_ID, Value: !Ref MsClientId }, !Ref AWS::NoValue]
+            - !If [HasSharePoint, { Name: HRM_MS_DRIVE_ID, Value: !Ref MsDriveId }, !Ref AWS::NoValue]
+            - !If [HasSharePoint, { Name: HRM_MS_RESUME_FOLDER, Value: !Ref MsResumeFolder }, !Ref AWS::NoValue]
           Secrets:
             - { Name: HRM_SECRET_KEY, ValueFrom: !Ref AppSecretKey }
+            - { Name: HRM_CODE_RUNNER_TOKEN, ValueFrom: !Ref CodeRunnerToken }
             - { Name: HRM_DB_USER, ValueFrom: !Sub "${Database.MasterUserSecret.SecretArn}:username::" }
             - { Name: HRM_DB_PASSWORD, ValueFrom: !Sub "${Database.MasterUserSecret.SecretArn}:password::" }
             - !If [HasLlm, { Name: HRM_LLM_API_KEY, ValueFrom: !Ref LlmApiKeySecretArn }, !Ref AWS::NoValue]
+            - !If [HasSharePoint, { Name: HRM_MS_CLIENT_SECRET, ValueFrom: !Ref MsClientSecretArn }, !Ref AWS::NoValue]
           LogConfiguration:
             LogDriver: awslogs
             Options:
               awslogs-group: !Ref LogGroup
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: web
+        # Runs candidates' interview code (Python, JavaScript, SQL) in a sandbox. It gets only its own
+        # token: no database, API keys or app secret, and a separate process namespace from "web".
+        - Name: code-runner
+          Image: !Ref ImageUri
+          Essential: false   # if it stops, code is reviewed without running and flagged for HR
+          Command: [python, -m, hr_management, code-runner, --host, 127.0.0.1, --port, "8090"]
+          User: "10001"
+          ReadonlyRootFilesystem: true
+          MemoryReservation: 256
+          LinuxParameters:
+            InitProcessEnabled: true
+            Capabilities: { Drop: [ALL] }
+          MountPoints:
+            - { SourceVolume: runner-tmp, ContainerPath: /tmp, ReadOnly: false }
+          Environment:
+            - { Name: TMPDIR, Value: /tmp }
+            - { Name: HRM_DATA_DIR, Value: /tmp/runner }
+            - { Name: HRM_CODE_RUNNER_PARALLEL, Value: "4" }
+          Secrets:
+            - { Name: HRM_CODE_RUNNER_TOKEN, ValueFrom: !Ref CodeRunnerToken }
+          HealthCheck:
+            Command: [CMD-SHELL, "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)\""]
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 20
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: code-runner
 
   Service:
     Type: AWS::ECS::Service

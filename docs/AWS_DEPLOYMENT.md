@@ -12,6 +12,7 @@ One CloudFormation stack (`deploy/aws/cloudformation.yaml`) creates everything t
         ┌───────────────▼───────────────┐
         │  ECS Fargate service (ARM64)  │  private subnets, 2–4 tasks, CPU autoscaling, ECS Exec enabled
         │  hr-management container      │  logs → CloudWatch /ecs/kairoz-hrm
+        │  + code-runner sidecar        │  runs interview code; no secrets, read-only
         └───┬───────────┬───────────┬───┘
             │           │           │
    ┌────────▼───┐ ┌─────▼─────┐ ┌───▼────┐   Secrets Manager: app secret key, RDS-managed DB password,
@@ -27,10 +28,10 @@ One CloudFormation stack (`deploy/aws/cloudformation.yaml`) creates everything t
 |---|---|
 | RDS PostgreSQL 16 | Encrypted, private, deletion protection, 7-day backups, Performance Insights. The password is managed by RDS in Secrets Manager. Multi-AZ is optional (`DbMultiAz=true` for production) |
 | S3 bucket | Resumes, receipts and generated documents. Private, SSE-S3, versioned, TLS-only bucket policy. Retained if the stack is deleted |
-| Secrets Manager | `kairoz-hrm/secret-key`, generated automatically |
+| Secrets Manager | `kairoz-hrm/secret-key` and `kairoz-hrm/code-runner-token`, generated automatically |
 | ECS cluster + Fargate service | ARM64 (cheaper), rolling deploys with circuit-breaker rollback, CPU target-tracking autoscaling |
 | Application Load Balancer | TLS 1.3 policy, 120-second idle timeout, HTTP → HTTPS redirect |
-| IAM | The execution role can read only these secrets. The task role can use this bucket's `hrm/` prefix, send SES email and use ECS Exec |
+| IAM | The execution role can read only these secrets. The task role can use this bucket's `hrm/` prefix, send SES email, use ECS Exec and call Textract `DetectDocumentText` (used only with `HRM_OCR=textract`) |
 | CloudWatch | Log group (30 days), alarms for unhealthy targets and 5xx responses |
 
 ## Before the first deploy
@@ -64,6 +65,18 @@ When it finishes, point DNS at the `LoadBalancerDnsName` output. In Route 53, us
 * The Docker image downloads the face models at build time (`/opt/hrm/models`), so the build machine needs internet access to `media.githubusercontent.com`.
 * Camera, location and fingerprint need HTTPS; the stack's load balancer already serves `PublicBaseUrl` over HTTPS. Fingerprint devices are tied to that domain (`HRM_WEBAUTHN_RP_ID` defaults to it).
 * Resumes uploaded to a portal resume folder are stored in the stack's private S3 bucket under `hrm/resume-folders/<opening key>/`.
+
+## Hiring: scanned resumes, camera monitoring and interview code
+
+* **Scanned resumes and photos** are read by Tesseract, which is installed in the image. To use Amazon Textract instead (better on poor scans, charged per page), set `HRM_OCR=textract`; the task role already allows it.
+* **Camera monitoring**: the image downloads the MediaPipe files at build time (`/opt/hrm/proctor`, hash-checked), so the build machine needs internet access to `registry.npmjs.org` and `storage.googleapis.com`. Candidates' browsers load them from the portal, not from a CDN. No video or audio is uploaded.
+* **Interview code** runs in the `code-runner` container of the same task (`HRM_CODE_RUNNER=service`, `http://127.0.0.1:8090`):
+  - it gets only its own token (`kairoz-hrm/code-runner-token`): no database URL, app secret or API keys;
+  - read-only root file system, all Linux capabilities dropped, a separate writable `/tmp`;
+  - at start it removes the task-role credential address from its environment, and each candidate program runs with an empty environment, OS limits and no file, process or network access;
+  - it is not essential: if it stops, the portal keeps running and code answers are reviewed without running and flagged for HR.
+  - For the strictest isolation, run the same image as its own ECS service with no task role and point `HRM_CODE_RUNNER_URL` at it.
+* **AI interview judge**: set `LLM_API_KEY_SECRET_ARN` (see Operations). In production, `HRM_INTERVIEW_REQUIRE_AI` is on, so without a key every interview goes to HR review.
 
 ## Optional: resume drive on the company SharePoint
 
@@ -104,7 +117,8 @@ The command prints a `KZH` user ID and a temporary password, which must be chang
 | Database backups | Automated (7 days) plus a final snapshot when the database is deleted. Restore by point-in-time to a new instance |
 | Rotate the app secret | Rotate `kairoz-hrm/secret-key` in Secrets Manager, then force a new deployment. Everyone is signed out |
 | Rotate the DB password | Built into RDS-managed secrets. Force a new ECS deployment afterwards so tasks pick it up |
-| Enable the AI layer | Store the key as a plain-text secret, set `LLM_API_KEY_SECRET_ARN`, redeploy |
+| Enable the AI layer (recommended: it is the main interview judge) | Store the key as a plain-text secret, set `LLM_API_KEY_SECRET_ARN`, redeploy |
+| Check the code runner | `aws logs tail /ecs/kairoz-hrm --follow --log-stream-name-prefix code-runner` |
 | Schema upgrades | Automatic and additive on container start. No migration step is needed |
 
 ## Cost guide (ap-south-1, approximate)

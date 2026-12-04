@@ -21,15 +21,21 @@ import re
 from typing import Any
 
 from .llm_client import call_json
-from .mock_test_bank import ROLE_TOPICS, TOPICS as BASE_TOPICS
+from .mock_test_bank import ROLE_TOPICS as BASE_ROLE_TOPICS, TOPICS as BASE_TOPICS
+from .mock_test_bank_roles import EXTRA_ROLE_TOPICS, MORE_QUESTIONS, NEW_TOPICS, STUDY_TIPS as ROLE_STUDY_TIPS
 from .mock_test_code_bank import CODE_TOPICS
 from .mock_test_general_bank import EXTRA_QUESTIONS, VERBAL_TOPIC
 
 MCQ_TOPICS: dict[str, dict[str, object]] = {
-    name: ({**data, "questions": [*data["questions"], *EXTRA_QUESTIONS[name]]} if name in EXTRA_QUESTIONS else data)  # type: ignore[misc]
+    name: ({**data, "questions": [*data["questions"], *EXTRA_QUESTIONS.get(name, []), *MORE_QUESTIONS.get(name, [])]}  # type: ignore[misc]
+           if name in EXTRA_QUESTIONS or name in MORE_QUESTIONS else data)
     for name, data in BASE_TOPICS.items()
 }
 MCQ_TOPICS["verbal"] = VERBAL_TOPIC
+MCQ_TOPICS.update(NEW_TOPICS)  # HR, sales, finance, Indian tax basics, business analysis
+# Role titles checked first for non-technical roles; the general mapping keeps its last
+# ("software/developer/engineer") entry as the generic fallback.
+ROLE_TOPICS = (*EXTRA_ROLE_TOPICS, *BASE_ROLE_TOPICS)
 TECH_TITLE = re.compile(r"\b(?:developer|engineer|programmer|sde|software|devops|qa|tester|architect|coder|full[\s-]?stack|front[\s-]?end|back[\s-]?end)\b", re.I)
 
 # Topics that exist only as code-reading questions.
@@ -87,6 +93,7 @@ STUDY_TIPS = {
     "reasoning": "Practise series, coding-decoding, blood relations and syllogisms with a timer.",
     "cpp": "Revise pointers and references, integer division, STL containers, virtual functions and object slicing.",
     "verbal": "Practise subject-verb agreement, prepositions (since/for, by/until), active and passive voice and concise writing.",
+    **ROLE_STUDY_TIPS,
 }
 
 
@@ -281,7 +288,7 @@ def level_quota(total: int, mix: dict[str, float], rng: random.Random) -> dict[s
 def _pick_from_topic(
     topic: str, count: int, difficulty: str, rng: random.Random, seen: set[str], used: set[str],
     *, level: str = "mid", kind: str | None = None, levels: dict[str, str] | None = None,
-    quota: dict[str, int] | None = None,
+    quota: dict[str, int] | None = None, exposure: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pick ``count`` questions following the difficulty mix as closely as the bank allows.
 
@@ -308,8 +315,10 @@ def _pick_from_topic(
             if not candidates:
                 continue
             rng.shuffle(candidates)
-            # Unseen questions first; previously attempted ones only to fill gaps.
-            candidates.sort(key=lambda item: item["id"] in seen)
+            # Unseen questions first; previously attempted ones only to fill gaps. Among those,
+            # the least-served questions first (in bands of 3), so no item is over-exposed.
+            exposure = exposure or {}
+            candidates.sort(key=lambda item: (item["id"] in seen, exposure.get(item["id"], 0) // 3))
             pick = candidates[0]
             chosen.append({**pick, "difficulty": levels.get(pick["id"], pick["difficulty"])})
             chosen_ids.add(pick["id"])
@@ -371,6 +380,7 @@ def build_mock_test(
     seen_question_ids: set[str] | None = None,
     seed: str = "",
     allow_llm: bool = True,
+    exposure: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Create a test record including the answer key (store server-side only)."""
     length = length if length in LENGTHS else "standard"
@@ -399,7 +409,8 @@ def build_mock_test(
     def take(topic: str, count: int, kind: str | None = None) -> int:
         if count <= 0:
             return 0
-        picked = _pick_from_topic(topic, count, difficulty, rng, seen, used, level=level, kind=kind, levels=levels, quota=quota)
+        picked = _pick_from_topic(topic, count, difficulty, rng, seen, used, level=level, kind=kind, levels=levels, quota=quota,
+                                  exposure=exposure)
         used.update(item["id"] for item in picked)
         questions.extend(picked)
         return len(picked)

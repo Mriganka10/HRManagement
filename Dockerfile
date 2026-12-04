@@ -8,15 +8,26 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip wheel --wheel-dir /wheels ".[aws,postgres]"
 
+# Node.js runs candidates' JavaScript interview answers in the sandbox (code-runner sidecar).
+FROM node:22-bookworm-slim AS node
+
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     HRM_ENVIRONMENT=production HRM_DATA_DIR=/tmp/hrm PORT=8000 WEB_CONCURRENCY=2
 RUN useradd --create-home --uid 10001 app
+# Tesseract reads scanned resumes and photos (OCR, English); libstdc++ is needed by Node.
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /wheels /wheels
 RUN pip install --no-index --find-links=/wheels hr-management[aws,postgres] && rm -rf /wheels
 # Face check-in models (~39 MB, SHA-256 checked) baked into the image, so tasks never download at run time.
 ENV HRM_FACE_MODEL_DIR=/opt/hrm/models HRM_FACE_AUTO_DOWNLOAD=false
-RUN HRM_DATA_DIR=/tmp/build-data python -m hr_management download-face-models && chmod -R a+rX /opt/hrm
+# Camera-monitoring files (MediaPipe, pinned) are self-hosted too, so assessments never depend on a CDN.
+ENV HRM_PROCTOR_ASSET_DIR=/opt/hrm/proctor
+RUN HRM_DATA_DIR=/tmp/build-data python -m hr_management download-face-models \
+    && HRM_DATA_DIR=/tmp/build-data python -m hr_management download-proctor-assets \
+    && rm -rf /tmp/build-data && chmod -R a+rX /opt/hrm
 USER app
 WORKDIR /home/app
 EXPOSE 8000
