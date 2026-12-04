@@ -99,7 +99,8 @@ def build_questions(app: dict) -> list[dict]:
     questions = select_job_interview_sequence(build_job_fit_group(focus), groups, MODE_LIMITS[mode], mode, seed=seed) \
         if MODE_LIMITS[mode] >= 4 else select_question_sequence(groups, MODE_LIMITS[mode], mode, seed=seed)
     if family:
-        return questions
+        # General wording must not turn a non-technical interview into a code task.
+        return [{**question, "answer_mode": "text", "editor_language": ""} for question in questions]
     return add_coding_questions(questions, roles=roles, skills=skills, level=level, mode=mode, previous_questions=[],
                                 seed=secrets.token_hex(8))
 
