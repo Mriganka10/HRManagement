@@ -409,6 +409,10 @@ label.field > .tag-prefill { justify-self: start; margin-left: 0; }
 /* ===================================================================== Arabic (right-to-left)
    Layout mirrors; code, IDs, emails, numbers typed in forms and the code editor stay left-to-right. */
 [lang="ar"] { --body: "IBM Plex Sans Arabic", "Inter", Tahoma, system-ui, sans-serif; --display: var(--body); }
+/* Hindi: Inter for Latin text (IDs, numbers), Noto Sans Devanagari for Hindi; a little more line height for the matras. */
+[lang="hi"] { --body: "Inter", "Noto Sans Devanagari", "Nirmala UI", "Mangal", system-ui, sans-serif; --display: var(--body); }
+[lang="hi"] body { line-height: 1.65; }
+[lang="hi"] h1, [lang="hi"] h2, [lang="hi"] h3 { letter-spacing: 0; line-height: 1.4; }
 [lang="ar"] body { font-size: 15.5px; line-height: 1.7; }
 [lang="ar"] h1, [lang="ar"] h2, [lang="ar"] h3 { letter-spacing: 0; line-height: 1.35; }
 [dir="rtl"] .lang-picker select { padding: 6px 32px 6px 12px; background-position: right 10px center; }

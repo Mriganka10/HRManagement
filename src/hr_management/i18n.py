@@ -24,9 +24,11 @@ from . import db
 
 LANG_COOKIE = "hrm_lang"
 # code -> (name shown in the picker, text direction)
-LANGUAGES: dict[str, tuple[str, str]] = {"en": ("English", "ltr"), "ar": ("العربية", "rtl")}
+LANGUAGES: dict[str, tuple[str, str]] = {"en": ("English", "ltr"), "hi": ("हिन्दी", "ltr"), "ar": ("العربية", "rtl")}
 ARABIC_FONT = ("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700"
                "&family=Noto+Naskh+Arabic:wght@500;600&display=swap")
+HINDI_FONT = "https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap"
+LANGUAGE_FONTS = {"ar": ARABIC_FONT, "hi": HINDI_FONT}
 
 
 def default_lang() -> str:
@@ -130,7 +132,8 @@ def localize_html(html: str, lang: str, version: str) -> str:
     html = re.sub(r"<html lang=\"en\"", f'<html lang="{lang}" dir="{direction}"', html, count=1)
     tags = []
     if lang != "en":
-        tags.append(f'<link rel="stylesheet" href="{ARABIC_FONT}">' if lang == "ar" else "")
+        if lang in LANGUAGE_FONTS:
+            tags.append(f'<link rel="stylesheet" href="{LANGUAGE_FONTS[lang]}">')
         tags.append(f'<script src="/static/js/i18n/{lang}.js?v={version}"></script>')
     tags.append(f'<script src="/static/js/i18n.js?v={version}"></script>')
     return html.replace("</head>", "".join(tags) + "\n</head>", 1)

@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
@@ -21,6 +23,22 @@ from ..settings import get_settings
 
 router = APIRouter(include_in_schema=False)
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
+STATIC = Path(__file__).resolve().parents[1] / "static"
+
+
+@lru_cache(maxsize=1)
+def asset_version() -> str:
+    """The ``?v=`` on CSS/JS links: app version plus a fingerprint of the static files.
+
+    Any changed CSS, JS or language file gives a new value, so browsers fetch the new
+    copy even when the app version number was not bumped. Computed once per process.
+    """
+    digest = hashlib.sha1()
+    for path in sorted(STATIC.rglob("*")):
+        if path.is_file() and path.suffix in {".js", ".css"}:
+            digest.update(str(path.relative_to(STATIC)).encode())
+            digest.update(path.read_bytes())
+    return f"{__version__}-{digest.hexdigest()[:10]}"
 
 
 def _proctor_assets() -> str:
@@ -36,11 +54,11 @@ def _page(name: str, request: Request, session: dict | None = None) -> HTMLRespo
     html = (TEMPLATES / name).read_text(encoding="utf-8")
     cfg = get_settings()
     for key, value in {"COMPANY": cfg.company_name, "SUPPORT_EMAIL": cfg.support_email, "PRODUCT": cfg.product_name, "YEAR": str(db.utcnow().year), "ATS": format_score(marks["ats"]), "TEST": format_score(marks["test"]),
-                       "INTERVIEW": format_score(marks["interview"]), "VERSION": __version__, "LANG_PICKER": i18n.picker_html(),
+                       "INTERVIEW": format_score(marks["interview"]), "VERSION": asset_version(), "LANG_PICKER": i18n.picker_html(),
                        "PROCTOR_ASSETS": _proctor_assets() if "{{PROCTOR_ASSETS}}" in html else ""}.items():
         html = html.replace("{{" + key + "}}", value)
     lang = i18n.request_lang(request, session)
-    return HTMLResponse(i18n.localize_html(html, lang, __version__),
+    return HTMLResponse(i18n.localize_html(html, lang, asset_version()),
                         headers={"Cache-Control": "no-store", "Content-Language": lang, "Vary": "Cookie, Accept-Language"})
 
 

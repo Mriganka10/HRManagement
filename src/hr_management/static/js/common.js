@@ -322,7 +322,7 @@
     searchExtra = search || null;
     if (me.product) productName = me.product;
     const support = me.support_email || '';
-    const today = new Date().toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar' : 'en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const today = new Date().toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     document.body.innerHTML = `<div class="shell">
       <aside class="sidebar" id="sidebar">
         <a class="brand" href="#/"><img src="/static/img/kairoz-logo-white.png" alt="Kairoz"></a>

@@ -54,6 +54,10 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Permissions-Policy", "camera=(self), geolocation=(self), payment=(), microphone=(self), publickey-credentials-get=(self)")
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path.startswith("/static/"):
+            # Versioned links (?v=…) change whenever the file changes, so they can be kept;
+            # anything else is re-checked with the server (a cheap 304 when unchanged).
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable" if request.query_params.get("v") else "no-cache")
         if get_settings().cookie_secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         return response

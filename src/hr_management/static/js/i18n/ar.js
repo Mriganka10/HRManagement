@@ -1976,7 +1976,23 @@ window.HRM_I18N = {
   "Workspace": "مساحة العمل",
   "Welcome to the": "مرحبًا بك في",
   "Employee Portal": "بوابة الموظفين",
-  "Contact us": "تواصل معنا"
+  "Contact us": "تواصل معنا",
+  "announcement posted": "نُشر إعلان",
+  "announcement pinned": "ثُبّت إعلان",
+  "announcement unpinned": "أُلغي تثبيت إعلان",
+  "announcement deleted": "حُذف إعلان",
+  "compliance calendar generated": "أُنشئ تقويم الامتثال",
+  "compliance item added": "أُضيف بند امتثال",
+  "compliance item updated": "حُدّث بند امتثال",
+  "compliance item deleted": "حُذف بند امتثال",
+  "legal document saved": "حُفظ مستند قانوني",
+  "legal document deleted": "حُذف مستند قانوني",
+  "register exported": "صُدّر سجل",
+  "email test": "بريد تجريبي",
+  "timesheet submitted": "أُرسل سجل الدوام",
+  "timesheet approved": "تمت الموافقة على سجل الدوام",
+  "timesheet sent back": "أُعيد سجل الدوام",
+  "hr user created": "أُنشئ مستخدم موارد بشرية"
  },
  "patterns": [
   [
@@ -3546,6 +3562,10 @@ window.HRM_I18N = {
   [
    "Sign in with the user ID (.+) sent you\\.",
    "سجّل الدخول بمعرّف المستخدم الذي أرسلته لك $1."
+  ],
+  [
+   "of ([\\d.,]+), ([\\d.,]+) pending",
+   "من $1، $2 معلق"
   ]
  ]
 };

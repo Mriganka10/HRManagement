@@ -1,17 +1,19 @@
-# Languages: English and Arabic
+# Languages: English, Hindi and Arabic
 
-Every page has a language menu (🌐 **English / العربية**). Candidates, employees and HR can switch at any time; the
+Every page has a language menu (🌐 **English / हिन्दी / العربية**). Candidates, employees and HR can switch at any time; the
 whole interface changes, Arabic pages turn right-to-left, and the choice is remembered. This works the same way
 as in Job-Hunting-Agent.
 
-| What | English | Arabic |
-| --- | --- | --- |
-| Interface text, buttons, menus, messages, errors | ✓ | ✓ |
-| Layout | left-to-right | right-to-left (sidebar, side panels, calendar, tables, chat bubbles mirror) |
-| Dates | 28 Nov 2026 | 28 نوفمبر 2026 (Latin digits, so IDs and amounts stay readable) |
-| Emails (sign-in code, every hiring stage, credentials, leave, requests) | ✓ | ✓ in the recipient's language, right-to-left |
-| HR assistant | ✓ | understands Arabic requests and answers in Arabic, with or without an LLM |
-| People's data (names, job descriptions, resumes, test/interview questions, policy text, code) | as entered | as entered — never machine-translated |
+| What | English | Hindi | Arabic |
+| --- | --- | --- | --- |
+| Interface text, buttons, menus, messages, errors | ✓ | ✓ | ✓ |
+| Layout | left-to-right | left-to-right | right-to-left (sidebar, side panels, calendar, tables, chat bubbles mirror) |
+| Dates | 28 Nov 2026 | 28 नवंबर 2026 | 28 نوفمبر 2026 (Latin digits in both, so IDs and amounts stay readable) |
+| Emails (sign-in code, every hiring stage, credentials, leave, requests) | ✓ | sent in English for now | ✓ in the recipient's language, right-to-left |
+| HR assistant | ✓ | answers in English for now (the screen around it is Hindi) | understands Arabic requests and answers in Arabic |
+| People's data (names, job descriptions, resumes, test/interview questions, policy text, code) | as entered | as entered | as entered — never machine-translated |
+
+Hindi uses the Noto Sans Devanagari font (with Nirmala UI / Mangal as fall-backs on Windows).
 
 ## How the language is chosen
 
@@ -43,7 +45,7 @@ textareas, code, the language menu and anything inside `data-no-i18n` are never 
 
 ## Adding or fixing a translation
 
-Open `static/js/i18n/ar.js`, add or edit a line in `strings` — the key is the exact English text on the page —
+Open `static/js/i18n/hi.js` (Hindi) or `static/js/i18n/ar.js` (Arabic), add or edit a line in `strings` — the key is the exact English text on the page —
 and reload. No build step. For text with a value in it, add a pattern:
 
 ```js
@@ -51,7 +53,8 @@ and reload. No build step. For text with a value in it, add a pattern:
 ```
 
 `$1` is the captured value (translated too if it is itself interface text); `$L1` translates a comma list, `$S1` a
-semicolon list. When you add new English text to a page, add its Arabic line in the same change.
+semicolon list. When you add new English text to a page, add its Hindi and Arabic lines in the same change: a
+test checks that both files translate exactly the same English text.
 
 ## Adding another language
 
