@@ -360,3 +360,13 @@ def test_only_hr_admins_change_pass_marks(app):
     client.post("/api/auth/login", json={"user_id": account["user_id"], "password": "HrUser2026xx"})
     response = client.post("/api/hr/recruitment/calibration/backend-developer/pass-mark", json={"stage": "ats", "value": 10})
     assert response.status_code == 403
+
+
+def test_non_technical_role_overrides_editor_heuristic(app, monkeypatch):
+    monkeypatch.setattr(interview_service, "select_job_interview_sequence", lambda *args, **kwargs: [
+        {"id": "q1", "topic": "job_fit", "question": "How do you decide when work is ready to release?",
+         "answer_mode": "code", "editor_language": "r"}
+    ])
+    questions = interview_service.build_questions({"role_key": "hr-executive", "experience_years": 2})
+    assert questions[0]["answer_mode"] == "text"
+    assert questions[0]["editor_language"] == ""
